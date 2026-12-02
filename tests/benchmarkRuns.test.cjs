@@ -44,6 +44,11 @@ test('sample size rejects out-of-range values', () => {
 test('comparison preserves existing report and refuses different sets', () => {
   const {context, tabs} = environment();
   const result = (run, set, verdict) => [run, set, 2, 'FCP001', '', '', '', '', '', '', '', '', verdict];
+  tabs.BenchmarkRuns.rows.push(
+    ['RUN-001', 'BenchmarkSetA', 'model', 'medium'],
+    ['RUN-002', 'BenchmarkSetA', 'model', 'medium'],
+    ['RUN-003', 'BenchmarkSetB', 'model', 'medium']
+  );
   tabs.BenchmarkResults.rows.push(result('RUN-001', 'BenchmarkSetA', 'AC'), result('RUN-002', 'BenchmarkSetA', 'WA'));
   context.buildBenchmarkRunComparisonReport('RUN-001', 'RUN-002');
   const report = tabs['BenchmarkComparison_RUN-001_RUN-002'];
@@ -51,4 +56,29 @@ test('comparison preserves existing report and refuses different sets', () => {
   assert.throws(() => context.buildBenchmarkRunComparisonReport('RUN-001', 'RUN-002'), /already exists/);
   tabs.BenchmarkResults.rows.push(result('RUN-003', 'BenchmarkSetB', 'AC'));
   assert.throws(() => context.buildBenchmarkRunComparisonReport('RUN-001', 'RUN-003'), /same benchmark set/);
+});
+
+test('run summary counts verdicts, errors, tokens, time and cost', () => {
+  const {context} = environment();
+  const run = ['RUN-009', 'BenchmarkSetA', 'model', 'medium'];
+  const item = (status, verdict, input, output, total, ms, cost) => {
+    const row = Array(19).fill('');
+    row[0] = 'RUN-009'; row[9] = status; row[12] = verdict;
+    row[13] = input; row[14] = output; row[15] = total; row[16] = ms; row[18] = cost;
+    return row;
+  };
+  const summary = context.calculateBenchmarkRunSummary_(run, [
+    item('VERDICT_READY', 'AC', 10, 20, 30, 100, 0.001),
+    item('VERDICT_READY', 'WA', 11, 21, 32, 200, 0.002),
+    item('SUBMISSION_ERROR', '', 0, 0, 0, 0, 0)
+  ]);
+  assert.equal(summary.total, 3);
+  assert.equal(summary.ac, 1);
+  assert.equal(summary.wa, 1);
+  assert.equal(summary.errors, 1);
+  assert.equal(summary.inputTokens, 21);
+  assert.equal(summary.totalTokens, 62);
+  assert.equal(summary.responseTime, 300);
+  assert.equal(summary.cost, 0.003);
+  assert.equal(context.benchmarkRunStatusFromSummary_(summary), 'COMPLETED_WITH_ERRORS');
 });

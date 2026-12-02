@@ -15,6 +15,8 @@ function onOpen() {
     .addItem('Retry failed submission', 'retryOneBenchmarkSubmission')
     .addItem('Poll next verdict', 'pollOneBenchmarkVerdict')
     .addSeparator()
+    .addItem('Validate a run…', 'promptBenchmarkRunValidation')
+    .addItem('Refresh run summary', 'refreshBenchmarkRunSummary')
     .addItem('Compare two runs…', 'promptBenchmarkRunComparison')
     .addToUi();
 }
