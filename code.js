@@ -10,6 +10,7 @@ function onOpen() {
     .addItem('Stop row comparison', 'fcrStop').addToUi();
   SpreadsheetApp.getUi().createMenu('Benchmark Runner')
     .addItem('Start benchmark run…', 'showBenchmarkRunDialog')
+    .addItem('Queue latest NEW run', 'queueBenchmarkRun')
     .addItem('Generate next item', 'generateOneBenchmarkItem')
     .addItem('Submit next generated item', 'submitOneBenchmarkItem')
     .addItem('Retry failed submission', 'retryOneBenchmarkSubmission')
