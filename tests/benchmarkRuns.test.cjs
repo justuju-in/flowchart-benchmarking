@@ -82,3 +82,19 @@ test('run summary counts verdicts, errors, tokens, time and cost', () => {
   assert.equal(summary.cost, 0.003);
   assert.equal(context.benchmarkRunStatusFromSummary_(summary), 'COMPLETED_WITH_ERRORS');
 });
+
+test('dashboard data aggregates run status, verdicts and cost', () => {
+  const {context} = environment();
+  const summaryRows = [
+    ['RUN-001', 'BenchmarkSetA', 'model', 'medium', 'COMPLETED', 2, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 10, 100, 0.01, 'now'],
+    ['RUN-002', 'BenchmarkSetA', 'model', 'medium', 'RUNNING', 2, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 20, 200, 0.02, 'now']
+  ];
+  const data = context.buildBenchmarkDashboardData_(summaryRows);
+  assert.equal(data.metrics.totalRuns, 2);
+  assert.equal(data.metrics.completed, 1);
+  assert.equal(data.metrics.active, 1);
+  assert.equal(data.metrics.ac, 2);
+  assert.equal(data.metrics.wa, 1);
+  assert.equal(data.metrics.cost, 0.03);
+  assert.equal(data.rows[0][10], 1);
+});
