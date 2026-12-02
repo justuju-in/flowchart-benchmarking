@@ -622,6 +622,16 @@ const BENCHMARK_RUN_SUMMARY_HEADERS = [
   'Last Updated At'
 ];
 
+const BENCHMARK_DASHBOARD_HEADERS = [
+  'Run ID', 'Set Name', 'Model', 'Reasoning Level', 'Status', 'Total Items',
+  'AC', 'WA', 'Other Verdicts', 'Errors', 'Success Rate', 'Total Tokens',
+  'Response Time (ms)', 'Estimated Cost (USD)', 'Last Updated At'
+];
+
+const BENCHMARK_NOTIFICATION_HEADERS = [
+  'Run ID', 'Notification Type', 'Run Status', 'Message', 'Recorded At'
+];
+
 /** Returns a plain summary object. It can be tested without Apps Script services. */
 function calculateBenchmarkRunSummary_(runRow, resultRows) {
   const summary = {
@@ -660,6 +670,40 @@ function benchmarkRunStatusFromSummary_(summary) {
   return 'RUNNING';
 }
 
+/** Produces summary-sheet rows without using Apps Script services. */
+function buildBenchmarkRunSummaryRows_(runs, resultRows, now) {
+  return runs.map(run => {
+    const summary = calculateBenchmarkRunSummary_(run, resultRows);
+    const status = benchmarkRunStatusFromSummary_(summary);
+    return [summary.runId, summary.setName, summary.model, summary.reasoningLevel, status,
+      summary.total, summary.queued, summary.generated, summary.submitted, summary.ready,
+      summary.ac, summary.wa, summary.otherVerdicts, summary.errors, summary.inputTokens,
+      summary.outputTokens, summary.totalTokens, summary.responseTime,
+      Number(summary.cost.toFixed(9)), now];
+  });
+}
+
+/** Converts run summary rows into dashboard metrics and rows. */
+function buildBenchmarkDashboardData_(summaryRows) {
+  const metrics = {totalRuns: summaryRows.length, completed: 0, completedWithErrors: 0,
+    active: 0, ac: 0, wa: 0, cost: 0};
+  const rows = summaryRows.map(row => {
+    const status = String(row[4] || '');
+    if (status === 'COMPLETED') metrics.completed += 1;
+    else if (status === 'COMPLETED_WITH_ERRORS' || status === 'FAILED') metrics.completedWithErrors += 1;
+    else metrics.active += 1;
+    metrics.ac += Number(row[10]) || 0;
+    metrics.wa += Number(row[11]) || 0;
+    metrics.cost += Number(row[18]) || 0;
+    const total = Number(row[5]) || 0;
+    const successRate = total ? (Number(row[10]) || 0) / total : 0;
+    return [row[0], row[1], row[2], row[3], status, total, row[10], row[11], row[12], row[13],
+      successRate, row[16], row[17], row[18], row[19]];
+  });
+  metrics.cost = Number(metrics.cost.toFixed(9));
+  return {metrics, rows};
+}
+
 function ensureBenchmarkRunSummarySheet_(ss) {
   let sheet = ss.getSheetByName('BenchmarkRunSummary');
   if (!sheet) {
@@ -687,18 +731,85 @@ function refreshBenchmarkRunSummary() {
   if (summarySheet.getLastRow() > 1) {
     summarySheet.getRange(2, 1, summarySheet.getLastRow() - 1, BENCHMARK_RUN_SUMMARY_HEADERS.length).clearContent();
   }
-  const now = new Date();
-  const output = runs.map(run => {
-    const summary = calculateBenchmarkRunSummary_(run, resultRows);
-    const status = benchmarkRunStatusFromSummary_(summary);
-    return [summary.runId, summary.setName, summary.model, summary.reasoningLevel, status,
-      summary.total, summary.queued, summary.generated, summary.submitted, summary.ready,
-      summary.ac, summary.wa, summary.otherVerdicts, summary.errors, summary.inputTokens,
-      summary.outputTokens, summary.totalTokens, summary.responseTime,
-      Number(summary.cost.toFixed(9)), now];
-  });
+  const output = buildBenchmarkRunSummaryRows_(runs, resultRows, new Date());
   if (output.length) summarySheet.getRange(2, 1, output.length, BENCHMARK_RUN_SUMMARY_HEADERS.length).setValues(output);
   return `${output.length} benchmark run summaries refreshed.`;
+}
+
+function ensureBenchmarkDashboardSheet_(ss) {
+  let sheet = ss.getSheetByName('BenchmarkDashboard');
+  if (!sheet) sheet = ss.insertSheet('BenchmarkDashboard');
+  const headers = sheet.getRange(7, 1, 1, BENCHMARK_DASHBOARD_HEADERS.length).getValues()[0];
+  if (headers.some(Boolean) && JSON.stringify(headers) !== JSON.stringify(BENCHMARK_DASHBOARD_HEADERS)) {
+    throw new Error('BenchmarkDashboard has unexpected headers; it was not changed.');
+  }
+  return sheet;
+}
+
+/** Rebuilds a readable overview of all benchmark runs. */
+function refreshBenchmarkDashboard() {
+  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const runsSheet = ss.getSheetByName('BenchmarkRuns');
+  const resultsSheet = ss.getSheetByName('BenchmarkResults');
+  if (!runsSheet || !resultsSheet) throw new Error('BenchmarkRuns or BenchmarkResults tab not found.');
+  const summaries = buildBenchmarkRunSummaryRows_(runsSheet.getDataRange().getValues().slice(1),
+    resultsSheet.getDataRange().getValues().slice(1), new Date());
+  const dashboard = ensureBenchmarkDashboardSheet_(ss);
+  const data = buildBenchmarkDashboardData_(summaries);
+  dashboard.getRange(1, 1).setValue('Benchmark Dashboard');
+  dashboard.getRange(3, 1, 1, 7).setValues([['Total Runs', 'Completed', 'Completed with Errors', 'Active', 'Total AC', 'Total WA', 'Total Cost (USD)']]);
+  dashboard.getRange(4, 1, 1, 7).setValues([[data.metrics.totalRuns, data.metrics.completed,
+    data.metrics.completedWithErrors, data.metrics.active, data.metrics.ac, data.metrics.wa, data.metrics.cost]]);
+  dashboard.getRange(7, 1, 1, BENCHMARK_DASHBOARD_HEADERS.length).setValues([BENCHMARK_DASHBOARD_HEADERS]);
+  if (dashboard.getLastRow() > 7) {
+    dashboard.getRange(8, 1, dashboard.getLastRow() - 7, BENCHMARK_DASHBOARD_HEADERS.length).clearContent();
+  }
+  if (data.rows.length) dashboard.getRange(8, 1, data.rows.length, BENCHMARK_DASHBOARD_HEADERS.length).setValues(data.rows);
+  dashboard.setFrozenRows(7);
+  return `Dashboard refreshed for ${data.metrics.totalRuns} benchmark runs.`;
+}
+
+function ensureBenchmarkNotificationSheet_(ss) {
+  let sheet = ss.getSheetByName('BenchmarkNotifications');
+  if (!sheet) {
+    sheet = ss.insertSheet('BenchmarkNotifications');
+    sheet.getRange(1, 1, 1, BENCHMARK_NOTIFICATION_HEADERS.length).setValues([BENCHMARK_NOTIFICATION_HEADERS]);
+    sheet.setFrozenRows(1);
+  }
+  const headers = sheet.getRange(1, 1, 1, BENCHMARK_NOTIFICATION_HEADERS.length).getValues()[0];
+  if (JSON.stringify(headers) !== JSON.stringify(BENCHMARK_NOTIFICATION_HEADERS)) {
+    throw new Error('BenchmarkNotifications has unexpected headers; it was not changed.');
+  }
+  return sheet;
+}
+
+function recordBenchmarkCompletionNotification_(ss, summary, status) {
+  const sheet = ensureBenchmarkNotificationSheet_(ss);
+  const existing = sheet.getDataRange().getValues().slice(1).some(row =>
+    String(row[0]).trim() === summary.runId && String(row[1]).trim() === 'RUN_COMPLETED' && String(row[2]).trim() === status);
+  if (existing) return false;
+  const message = `${summary.runId} ${status}: ${summary.ac} AC, ${summary.wa} WA, ${summary.errors} errors, $${summary.cost.toFixed(6)} estimated cost.`;
+  sheet.appendRow([summary.runId, 'RUN_COMPLETED', status, message, new Date()]);
+  return true;
+}
+
+/** Records one in-sheet completion notification per finished benchmark run. */
+function recordBenchmarkCompletionNotifications() {
+  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const runsSheet = ss.getSheetByName('BenchmarkRuns');
+  const resultsSheet = ss.getSheetByName('BenchmarkResults');
+  if (!runsSheet || !resultsSheet) throw new Error('BenchmarkRuns or BenchmarkResults tab not found.');
+  const runs = runsSheet.getDataRange().getValues().slice(1);
+  const resultRows = resultsSheet.getDataRange().getValues().slice(1);
+  let created = 0;
+  runs.forEach(run => {
+    const summary = calculateBenchmarkRunSummary_(run, resultRows);
+    const status = benchmarkRunStatusFromSummary_(summary);
+    if (/^COMPLETED|^FAILED/.test(status) && recordBenchmarkCompletionNotification_(ss, summary, status)) created += 1;
+  });
+  return `${created} completion notification(s) recorded.`;
 }
 
 /** Keeps the parent run status and finished time consistent after a verdict/error. */
@@ -712,7 +823,10 @@ function refreshBenchmarkRunStatus_(ss, runId) {
   const summary = calculateBenchmarkRunSummary_(runs[index], resultsSheet.getDataRange().getValues().slice(1));
   const status = benchmarkRunStatusFromSummary_(summary);
   runsSheet.getRange(index + 1, 5).setValue(status);
-  if (/^COMPLETED|^FAILED/.test(status)) runsSheet.getRange(index + 1, 7).setValue(new Date());
+  if (/^COMPLETED|^FAILED/.test(status)) {
+    runsSheet.getRange(index + 1, 7).setValue(new Date());
+    recordBenchmarkCompletionNotification_(ss, summary, status);
+  }
 }
 
 /** Validates a run's selected data and every FCP-to-DOMjudge mapping without submitting code. */

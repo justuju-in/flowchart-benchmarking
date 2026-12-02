@@ -18,6 +18,8 @@ function onOpen() {
     .addSeparator()
     .addItem('Validate a run…', 'promptBenchmarkRunValidation')
     .addItem('Refresh run summary', 'refreshBenchmarkRunSummary')
+    .addItem('Refresh benchmark dashboard', 'refreshBenchmarkDashboard')
+    .addItem('Record completion notifications', 'recordBenchmarkCompletionNotifications')
     .addItem('Compare two runs…', 'promptBenchmarkRunComparison')
     .addToUi();
 }
