@@ -9,6 +9,7 @@ function onOpen() {
     .addItem('Open row results', 'fcrOpenResults')
     .addItem('Stop row comparison', 'fcrStop').addToUi();
   SpreadsheetApp.getUi().createMenu('Benchmark Runner')
+    .addItem('Create fixed pilot dataset', 'createFixedBenchmarkPilot')
     .addItem('Start benchmark run…', 'showBenchmarkRunDialog')
     .addItem('Queue latest NEW run', 'queueBenchmarkRun')
     .addItem('Generate next item for Run ID…', 'generateNextBenchmarkItemForRun')

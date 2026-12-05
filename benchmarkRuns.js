@@ -1,3 +1,51 @@
+const BENCHMARK_PILOT_TAB = 'BenchmarkPilotV1';
+const BENCHMARK_PILOT_SIZE = 5;
+const BENCHMARK_SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+
+function createFixedBenchmarkPilot() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = SpreadsheetApp.openById(BENCHMARK_SPREADSHEET_ID);
+    const existing = ss.getSheetByName(BENCHMARK_PILOT_TAB);
+    if (existing && existing.getLastRow()) {
+      return BENCHMARK_PILOT_TAB + ' already exists. Select it when starting a benchmark run.';
+    }
+
+    const source = ss.getSheetByName('BenchmarkSetA');
+    const meta = ss.getSheetByName('Meta');
+    if (!source || !meta) throw new Error('BenchmarkSetA and Meta tabs are required.');
+
+    const problemCodes = new Set(meta.getDataRange().getValues().slice(1)
+      .filter(row => String(row[1] ?? '').trim())
+      .map(row => String(row[0]).trim()));
+    const sourceRows = source.getDataRange().getValues();
+    const fileIds = new Set();
+    const rows = [];
+    for (const sourceRow of sourceRows.slice(1)) {
+      const problemCode = benchmarkNormalizeProblemCode_(String(sourceRow[3] ?? '').trim().split(/\s+/)[0]);
+      const fileId = benchmarkDriveFileId_(sourceRow[4]);
+      if (!problemCode || !problemCodes.has(problemCode) || !fileId || fileIds.has(fileId)) continue;
+      fileIds.add(fileId);
+      const item = sourceRow.slice(0, 7);
+      item[3] = problemCode;
+      rows.push([...item, fileId]);
+      if (rows.length === BENCHMARK_PILOT_SIZE) break;
+    }
+    if (rows.length !== BENCHMARK_PILOT_SIZE) {
+      throw new Error('BenchmarkSetA needs five unique flowcharts with a Meta problem mapping.');
+    }
+
+    const pilot = existing || ss.insertSheet(BENCHMARK_PILOT_TAB);
+    const headers = [...sourceRows[0].slice(0, 7), 'Flowchart File ID'];
+    pilot.getRange(1, 1, rows.length + 1, headers.length).setValues([headers, ...rows]);
+    SpreadsheetApp.flush();
+    return BENCHMARK_PILOT_TAB + ' created with five flowcharts.';
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function createBenchmarkRun() {
   return createConfiguredBenchmarkRun(
     'BenchmarkSetA',
@@ -8,14 +56,15 @@ function createBenchmarkRun() {
 
 /** Creates a run from explicitly selected benchmark settings. */
 function createConfiguredBenchmarkRun(setName, model, reasoningLevel, sampleSize) {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
   const SET_NAME = String(setName || '').trim();
   const MODEL = String(model || '').trim();
   const REASONING_LEVEL = String(reasoningLevel || '').trim();
-  const SAMPLE_SIZE = sampleSize == null || sampleSize === '' ? 5 : Number(sampleSize);
+  const SAMPLE_SIZE = SET_NAME === BENCHMARK_PILOT_TAB
+    ? BENCHMARK_PILOT_SIZE
+    : (sampleSize == null || sampleSize === '' ? 5 : Number(sampleSize));
 
-  if (!/^BenchmarkSet[AB]$/.test(SET_NAME)) {
-    throw new Error('Choose BenchmarkSetA or BenchmarkSetB.');
+  if (SET_NAME !== BENCHMARK_PILOT_TAB && !/^BenchmarkSet[AB]$/.test(SET_NAME)) {
+    throw new Error('Choose BenchmarkSetA, BenchmarkSetB, or BenchmarkPilotV1.');
   }
   if (!MODEL || !REASONING_LEVEL) {
     throw new Error('Model and reasoning level are required.');
@@ -24,7 +73,7 @@ function createConfiguredBenchmarkRun(setName, model, reasoningLevel, sampleSize
     throw new Error('For the pilot, choose between 1 and 10 items.');
   }
 
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const ss = SpreadsheetApp.openById(BENCHMARK_SPREADSHEET_ID);
   const setSheet = ss.getSheetByName(SET_NAME);
   const runsSheet = ss.getSheetByName('BenchmarkRuns');
 
@@ -81,12 +130,12 @@ function showBenchmarkRunDialog() {
   const html = HtmlService.createHtmlOutput(`
     <style>body{font:14px Arial;padding:16px}label{display:block;margin-top:12px}select,input,button{width:100%;box-sizing:border-box;padding:8px;margin-top:4px}button{margin-top:18px;background:#1a73e8;color:#fff;border:0;border-radius:4px}</style>
     <h3>Start benchmark run</h3>
-    <label>Benchmark set<select id="set"><option>BenchmarkSetA</option><option>BenchmarkSetB</option></select></label>
+    <label>Benchmark set<select id="set" onchange="updateSample()"><option>BenchmarkSetA</option><option>BenchmarkSetB</option><option>${BENCHMARK_PILOT_TAB}</option></select></label>
     <label>Gemini model<input id="model" value="gemini-3.1-pro-preview"></label>
     <label>Reasoning level<select id="reasoning"><option>low</option><option selected>medium</option><option>high</option></select></label>
     <label>Sample size<input id="sample" type="number" min="1" max="10" value="5"></label>
     <button onclick="start()">Create run</button><p id="message"></p>
-    <script>function start(){const b=document.querySelector('button');b.disabled=true;google.script.run.withSuccessHandler(r=>{document.getElementById('message').textContent=r;b.disabled=false;}).withFailureHandler(e=>{document.getElementById('message').textContent=e.message;b.disabled=false;}).createConfiguredBenchmarkRun(document.getElementById('set').value,document.getElementById('model').value,document.getElementById('reasoning').value,document.getElementById('sample').value);}</script>`)
+    <script>function updateSample(){const sample=document.getElementById('sample');sample.disabled=document.getElementById('set').value==='${BENCHMARK_PILOT_TAB}';if(sample.disabled)sample.value=${BENCHMARK_PILOT_SIZE};}function start(){const b=document.querySelector('button');b.disabled=true;google.script.run.withSuccessHandler(r=>{document.getElementById('message').textContent=r;b.disabled=false;}).withFailureHandler(e=>{document.getElementById('message').textContent=e.message;b.disabled=false;}).createConfiguredBenchmarkRun(document.getElementById('set').value,document.getElementById('model').value,document.getElementById('reasoning').value,document.getElementById('sample').value);}</script>`)
     .setWidth(360).setHeight(340);
   SpreadsheetApp.getUi().showModalDialog(html, 'Start benchmark run');
 }

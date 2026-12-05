@@ -22,7 +22,11 @@ function environment() {
   tabs.BenchmarkRuns = sheet([['Run ID', 'Set Name', 'Model', 'Reasoning Level', 'Status', 'Started At', 'Finished At']]);
   tabs.BenchmarkResults = sheet([['Run ID']]);
   const ss = {getSheetByName: name => tabs[name] || null, insertSheet: name => (tabs[name] = sheet([]))};
-  const context = vm.createContext({SpreadsheetApp: {openById: () => ss}});
+  const context = vm.createContext({
+    SpreadsheetApp: {openById: () => ss, flush() {}},
+    LockService: {getScriptLock: () => ({waitLock() {}, releaseLock() {}})}
+  });
+  vm.runInContext(fs.readFileSync('benchmarkSets.js', 'utf8'), context);
   vm.runInContext(fs.readFileSync('benchmarkRuns.js', 'utf8'), context);
   return {context, tabs};
 }
@@ -97,4 +101,27 @@ test('dashboard data aggregates run status, verdicts and cost', () => {
   assert.equal(data.metrics.wa, 1);
   assert.equal(data.metrics.cost, 0.03);
   assert.equal(data.rows[0][10], 1);
+});
+
+test('fixed pilot queues the same five mapped, unique flowcharts after the source changes', () => {
+  const {context, tabs} = environment();
+  tabs.Meta = {...tabs.BenchmarkSetA, rows: [['Problem', 'Judge ID']]};
+  const source = tabs.BenchmarkSetA.rows;
+  source.slice(1).forEach((row, index) => {
+    row[4] = 'https://drive.google.com/open?id=' + String(index).repeat(25);
+    if (index > 0) tabs.Meta.rows.push([row[3], index]);
+    row[3] += ' Example problem title';
+  });
+  source[3][4] = source[2][4];
+  context.createFixedBenchmarkPilot();
+  const expected = ['FCP002', 'FCP004', 'FCP005', 'FCP006', 'FCP007'];
+  assert.deepEqual(tabs.BenchmarkPilotV1.rows.slice(1).map(row => row[3]), expected);
+
+  for (const model of ['first-model', 'second-model']) {
+    context.createConfiguredBenchmarkRun('BenchmarkPilotV1', model, 'medium', 1);
+    context.queueBenchmarkRun();
+    assert.deepEqual(tabs.BenchmarkResults.rows.slice(-5).map(row => row[3]), expected);
+    source.splice(1);
+    assert.match(context.createFixedBenchmarkPilot(), /already exists/);
+  }
 });
