@@ -8,6 +8,12 @@ function environment() {
   const sheet = rows => ({
     rows,
     getLastRow() { return this.rows.length; },
+    capacity: 25,
+    getMaxRows() { return this.capacity; },
+    insertRowsAfter(row, count) {
+      assert.equal(row, this.capacity);
+      this.capacity += count;
+    },
     getDataRange() { return {getValues: () => this.rows.map(row => row.slice())}; },
     appendRow(row) { this.rows.push(Array.from(row)); },
     getRange(row, col, height = 1) { return {
@@ -42,7 +48,7 @@ test('new pilot queues exactly the chosen five items', () => {
 
 test('sample size rejects out-of-range values', () => {
   const {context} = environment();
-  assert.throws(() => context.createConfiguredBenchmarkRun('BenchmarkSetA', 'model', 'medium', 11), /between 1 and 10/);
+  assert.throws(() => context.createConfiguredBenchmarkRun('BenchmarkSetA', 'model', 'medium', 11), /between 1 and 8/);
 });
 
 test('comparison preserves existing report and refuses different sets', () => {
@@ -123,5 +129,27 @@ test('fixed pilot queues the same five mapped, unique flowcharts after the sourc
     assert.deepEqual(tabs.BenchmarkResults.rows.slice(-5).map(row => row[3]), expected);
     source.splice(1);
     assert.match(context.createFixedBenchmarkPilot(), /already exists/);
+  }
+});
+
+test('queues a larger sample and a full set while preserving the fixed pilot', () => {
+  const {context, tabs} = environment();
+  const set = tabs.BenchmarkSetA;
+  for (let i = 9; i <= 50; i++) {
+    set.rows.push(['', '', '', 'FCP' + String(i).padStart(3, '0') + ' Example title', 'image' + i, '', '']);
+  }
+  tabs.BenchmarkSetB = {...set, rows: set.rows.slice(0, 9)};
+  for (const [name, size, expected] of [
+    ['BenchmarkSetA', 20, 20],
+    ['BenchmarkSetA', 'all', 50],
+    ['BenchmarkSetB', 'all', 8]
+  ]) {
+    const before = tabs.BenchmarkResults.rows.length;
+    context.createConfiguredBenchmarkRun(name, 'model', 'medium', size);
+    context.queueBenchmarkRun();
+    const queued = tabs.BenchmarkResults.rows.slice(before);
+    assert.equal(queued.length, expected);
+    assert.ok(tabs.BenchmarkResults.getMaxRows() >= before + expected);
+    assert.equal(queued.at(-1)[3], 'FCP' + String(expected).padStart(3, '0'));
   }
 });

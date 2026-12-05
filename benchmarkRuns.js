@@ -23,7 +23,7 @@ function createFixedBenchmarkPilot() {
     const fileIds = new Set();
     const rows = [];
     for (const sourceRow of sourceRows.slice(1)) {
-      const problemCode = benchmarkNormalizeProblemCode_(String(sourceRow[3] ?? '').trim().split(/\s+/)[0]);
+      const problemCode = benchmarkRunProblemCode_(sourceRow[3]);
       const fileId = benchmarkDriveFileId_(sourceRow[4]);
       if (!problemCode || !problemCodes.has(problemCode) || !fileId || fileIds.has(fileId)) continue;
       fileIds.add(fileId);
@@ -46,6 +46,10 @@ function createFixedBenchmarkPilot() {
   }
 }
 
+function benchmarkRunProblemCode_(value) {
+  return benchmarkNormalizeProblemCode_(String(value ?? '').trim().split(/\s+/)[0]);
+}
+
 function createBenchmarkRun() {
   return createConfiguredBenchmarkRun(
     'BenchmarkSetA',
@@ -59,9 +63,6 @@ function createConfiguredBenchmarkRun(setName, model, reasoningLevel, sampleSize
   const SET_NAME = String(setName || '').trim();
   const MODEL = String(model || '').trim();
   const REASONING_LEVEL = String(reasoningLevel || '').trim();
-  const SAMPLE_SIZE = SET_NAME === BENCHMARK_PILOT_TAB
-    ? BENCHMARK_PILOT_SIZE
-    : (sampleSize == null || sampleSize === '' ? 5 : Number(sampleSize));
 
   if (SET_NAME !== BENCHMARK_PILOT_TAB && !/^BenchmarkSet[AB]$/.test(SET_NAME)) {
     throw new Error('Choose BenchmarkSetA, BenchmarkSetB, or BenchmarkPilotV1.');
@@ -69,10 +70,6 @@ function createConfiguredBenchmarkRun(setName, model, reasoningLevel, sampleSize
   if (!MODEL || !REASONING_LEVEL) {
     throw new Error('Model and reasoning level are required.');
   }
-  if (!Number.isInteger(SAMPLE_SIZE) || SAMPLE_SIZE < 1 || SAMPLE_SIZE > 10) {
-    throw new Error('For the pilot, choose between 1 and 10 items.');
-  }
-
   const ss = SpreadsheetApp.openById(BENCHMARK_SPREADSHEET_ID);
   const setSheet = ss.getSheetByName(SET_NAME);
   const runsSheet = ss.getSheetByName('BenchmarkRuns');
@@ -90,7 +87,13 @@ function createConfiguredBenchmarkRun(setName, model, reasoningLevel, sampleSize
   if (itemCount === 0) {
     throw new Error(`${SET_NAME} has no items.`);
   }
-  if (SAMPLE_SIZE > itemCount) throw new Error('Sample size exceeds available set items.');
+  const requestedSize = sampleSize === 'all'
+    ? itemCount
+    : (sampleSize == null || sampleSize === '' ? BENCHMARK_PILOT_SIZE : Number(sampleSize));
+  const SAMPLE_SIZE = SET_NAME === BENCHMARK_PILOT_TAB ? BENCHMARK_PILOT_SIZE : requestedSize;
+  if (!Number.isInteger(SAMPLE_SIZE) || SAMPLE_SIZE < 1 || SAMPLE_SIZE > itemCount) {
+    throw new Error('Choose a whole number between 1 and ' + itemCount + ', or use the full set.');
+  }
   const sampleHeader = runsSheet.getRange(1, 8).getValue();
   if (sampleHeader && sampleHeader !== 'Sample Size') {
     throw new Error('BenchmarkRuns column H is already in use; cannot save sample size safely.');
@@ -133,10 +136,11 @@ function showBenchmarkRunDialog() {
     <label>Benchmark set<select id="set" onchange="updateSample()"><option>BenchmarkSetA</option><option>BenchmarkSetB</option><option>${BENCHMARK_PILOT_TAB}</option></select></label>
     <label>Gemini model<input id="model" value="gemini-3.1-pro-preview"></label>
     <label>Reasoning level<select id="reasoning"><option>low</option><option selected>medium</option><option>high</option></select></label>
-    <label>Sample size<input id="sample" type="number" min="1" max="10" value="5"></label>
+    <label>Sample size<input id="sample" type="number" min="1" step="1" value="5"></label>
+    <label><input id="full" type="checkbox" style="width:auto" onchange="updateSample()"> Use full set</label>
     <button onclick="start()">Create run</button><p id="message"></p>
-    <script>function updateSample(){const sample=document.getElementById('sample');sample.disabled=document.getElementById('set').value==='${BENCHMARK_PILOT_TAB}';if(sample.disabled)sample.value=${BENCHMARK_PILOT_SIZE};}function start(){const b=document.querySelector('button');b.disabled=true;google.script.run.withSuccessHandler(r=>{document.getElementById('message').textContent=r;b.disabled=false;}).withFailureHandler(e=>{document.getElementById('message').textContent=e.message;b.disabled=false;}).createConfiguredBenchmarkRun(document.getElementById('set').value,document.getElementById('model').value,document.getElementById('reasoning').value,document.getElementById('sample').value);}</script>`)
-    .setWidth(360).setHeight(340);
+    <script>function updateSample(){const sample=document.getElementById('sample');const full=document.getElementById('full');const pilot=document.getElementById('set').value==='${BENCHMARK_PILOT_TAB}';full.disabled=pilot;sample.disabled=pilot||full.checked;if(pilot)sample.value=${BENCHMARK_PILOT_SIZE};}function start(){const b=document.querySelector('button');b.disabled=true;google.script.run.withSuccessHandler(r=>{document.getElementById('message').textContent=r;b.disabled=false;}).withFailureHandler(e=>{document.getElementById('message').textContent=e.message;b.disabled=false;}).createConfiguredBenchmarkRun(document.getElementById('set').value,document.getElementById('model').value,document.getElementById('reasoning').value,document.getElementById('full').checked?'all':document.getElementById('sample').value);}</script>`)
+    .setWidth(360).setHeight(390);
   SpreadsheetApp.getUi().showModalDialog(html, 'Start benchmark run');
 }
 
@@ -225,8 +229,8 @@ function queueBenchmarkRun() {
   const queuedRows = items.map((item, index) => [
     runId,               // Run ID
     setName,             // Set Name
-    index + 2,           // Item Row in BenchmarkSetA
-    item[3],             // Problem ID
+    index + 2,           // Item row in the selected set
+    benchmarkRunProblemCode_(item[3]) || item[3],             // Problem ID
     item[4],             // Flowchart URL
     item[5],             // Baseline Submission ID
     item[6],             // Baseline Verdict
@@ -236,8 +240,14 @@ function queueBenchmarkRun() {
     '', '', '', '', '', '', '', '' // actual result fields abhi blank
   ]);
 
+  const firstResultRow = resultLastRow + 1;
+  const lastResultRow = resultLastRow + queuedRows.length;
+  const resultCapacity = resultsSheet.getMaxRows();
+  if (lastResultRow > resultCapacity) {
+    resultsSheet.insertRowsAfter(resultCapacity, lastResultRow - resultCapacity);
+  }
   resultsSheet
-    .getRange(resultsSheet.getLastRow() + 1, 1, queuedRows.length, queuedRows[0].length)
+    .getRange(firstResultRow, 1, queuedRows.length, queuedRows[0].length)
     .setValues(queuedRows);
 
   // BenchmarkRuns mein status update.
