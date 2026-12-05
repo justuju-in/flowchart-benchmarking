@@ -29,3 +29,13 @@ When adding items to Set A or Set B, keep the existing columns in order. Check t
 ## Check the larger-set option
 
 On the TEST spreadsheet, create a Set A run for 20 items and queue it. Verify 20 rows for its Run ID in **BenchmarkResults**. Repeat with **Use full set** and verify the queued count matches the current Set A count. These checks end at the queue and use spreadsheet data only.
+
+## Process a queued run automatically
+
+1. In the TEST spreadsheet, queue a run and confirm its Run ID and item count in **BenchmarkResults**.
+2. Select **Benchmark Runner → Process run automatically…** and enter the Run ID. Approve the Google Apps Script permissions when prompted. The scheduled trigger runs as the Google account that starts it.
+3. Follow the same Run ID in **BenchmarkResults**. Items move from **QUEUED** to **GENERATED**, **JUDGE_SUBMITTED**, and **VERDICT_READY**. The worker performs one external operation per scheduled execution, roughly once a minute. Pending verdicts are checked in rotation once submissions are queued with the judge.
+4. On completion, check **BenchmarkRuns** for **COMPLETED** or **COMPLETED_WITH_ERRORS**. Check **BenchmarkNotifications** for the completion record and **BenchmarkDashboard** for the refreshed results.
+5. To pause, select **Stop automatic processing**. Start the same Run ID to resume the remaining items. An interrupted generation or submission is marked **AUTOMATION_REVIEW_ERROR**. Inspect the Drive or DOMjudge record before taking manual action. For **VERDICT_TIMEOUT_ERROR**, use the existing submission ID to check DOMjudge.
+
+For the first live check after deployment, queue one item from Set A. Confirm the code link, submission ID, and verdict appear for that same result row before trying a larger run. The automatic path is also covered by local tests with simulated Sheets, triggers, and processing functions.

@@ -12,6 +12,8 @@ function onOpen() {
     .addItem('Create fixed pilot dataset', 'createFixedBenchmarkPilot')
     .addItem('Start benchmark run…', 'showBenchmarkRunDialog')
     .addItem('Queue latest NEW run', 'queueBenchmarkRun')
+    .addItem('Process run automatically…', 'startAutomaticBenchmarkFromMenu')
+    .addItem('Stop automatic processing', 'stopAutomaticBenchmarkFromMenu')
     .addItem('Generate next item for Run ID…', 'generateNextBenchmarkItemForRun')
     .addItem('Submit next generated item for Run ID…', 'submitNextBenchmarkItemForRun')
     .addItem('Retry failed submission', 'retryOneBenchmarkSubmission')

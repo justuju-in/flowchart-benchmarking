@@ -349,6 +349,10 @@ function getBenchmarkSubmissionProblemId_(ss, problemCode) {
 
 
 function processOneBenchmarkItem() {
+  return withManualBenchmarkAction_(null, () => processOneBenchmarkItem_());
+}
+
+function processOneBenchmarkItem_() {
   const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
 
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -456,6 +460,10 @@ function processOneBenchmarkItem() {
   }
 }
 function generateOneBenchmarkItem(targetRunId) {
+  return withManualBenchmarkAction_(targetRunId, () => generateOneBenchmarkItem_(targetRunId));
+}
+
+function generateOneBenchmarkItem_(targetRunId) {
   const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
 
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -491,6 +499,7 @@ function generateOneBenchmarkItem(targetRunId) {
   const problemCode = String(problemText).split(' ')[0].trim();
 
   resultsSheet.getRange(rowNumber, 10).setValue('GENERATING');
+  SpreadsheetApp.flush();
 
   try {
     const fileId = getFileIdFromUrl(flowchartUrl);
@@ -555,6 +564,10 @@ function generateOneBenchmarkItem(targetRunId) {
   }
 }
 function submitOneBenchmarkItem(targetRunId) {
+  return withManualBenchmarkAction_(targetRunId, () => submitOneBenchmarkItem_(targetRunId));
+}
+
+function submitOneBenchmarkItem_(targetRunId) {
   const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
 
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -580,6 +593,7 @@ function submitOneBenchmarkItem(targetRunId) {
 
   // Submit se pehle status save karte hain.
   resultsSheet.getRange(rowNumber, 10).setValue('SUBMITTING');
+  SpreadsheetApp.flush();
 
   try {
     const codeFileId = getFileIdFromUrl(codeUrl);
@@ -615,6 +629,10 @@ function submitOneBenchmarkItem(targetRunId) {
  * flowchart evaluation call DOMjudge in the same way.
  */
 function pollOneBenchmarkVerdict(targetRunId) {
+  return withManualBenchmarkAction_(targetRunId, () => pollOneBenchmarkVerdict_(targetRunId));
+}
+
+function pollOneBenchmarkVerdict_(targetRunId, targetRow) {
   const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const resultsSheet = ss.getSheetByName('BenchmarkResults');
@@ -624,6 +642,7 @@ function pollOneBenchmarkVerdict(targetRunId) {
     const item = rows[i];
     if (String(item[9]).trim() !== 'JUDGE_SUBMITTED') continue;
     if (targetRunId && String(item[0]).trim() !== String(targetRunId).trim()) continue;
+    if (targetRow && i + 1 !== targetRow) continue;
 
     const rowNumber = i + 1;
     const problemCode = String(item[3]).split(' ')[0].trim();
@@ -925,6 +944,10 @@ function promptBenchmarkRunValidation() {
 
 /** Retries the first failed submission that already has generated code. */
 function retryOneBenchmarkSubmission() {
+  return withManualBenchmarkAction_(null, () => retryOneBenchmarkSubmission_());
+}
+
+function retryOneBenchmarkSubmission_() {
   const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const resultsSheet = ss.getSheetByName('BenchmarkResults');
@@ -937,6 +960,7 @@ function retryOneBenchmarkSubmission() {
     const rowNumber = i + 1;
     const problemCode = String(item[3]).split(' ')[0].trim();
     resultsSheet.getRange(rowNumber, 10).setValue('SUBMITTING');
+  SpreadsheetApp.flush();
     try {
       const code = DriveApp.getFileById(getFileIdFromUrl(item[10])).getBlob().getDataAsString();
       const submissionId = submitToDomjudge(code, getBenchmarkSubmissionProblemId_(ss, problemCode));
