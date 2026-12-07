@@ -9,16 +9,23 @@ function onOpen() {
     .addItem('Open row results', 'fcrOpenResults')
     .addItem('Stop row comparison', 'fcrStop').addToUi();
   SpreadsheetApp.getUi().createMenu('Benchmark Runner')
+    .addItem('Create fixed pilot dataset', 'createFixedBenchmarkPilot')
     .addItem('Start benchmark run…', 'showBenchmarkRunDialog')
-    .addItem('Queue latest new run', 'queueBenchmarkRun')
+    .addItem('Queue latest NEW run', 'queueBenchmarkRun')
+    .addItem('Process run automatically…', 'startAutomaticBenchmarkFromMenu')
+    .addItem('Stop automatic processing', 'stopAutomaticBenchmarkFromMenu')
     .addItem('Generate next item for Run ID…', 'generateNextBenchmarkItemForRun')
     .addItem('Submit next generated item for Run ID…', 'submitNextBenchmarkItemForRun')
     .addItem('Retry failed submission', 'retryOneBenchmarkSubmission')
     .addItem('Poll next verdict for Run ID…', 'pollNextBenchmarkVerdictForRun')
     .addSeparator()
     .addItem('Add manual review fields', 'addBenchmarkReviewFields')
-    .addItem('Create benchmark dashboard snapshot', 'refreshBenchmarkDashboard')
+    .addItem('Create benchmark dashboard snapshot', 'createBenchmarkDashboardSnapshot')
     .addItem('Download active benchmark report as CSV', 'downloadBenchmarkReportCsv')
+    .addItem('Validate a run…', 'promptBenchmarkRunValidation')
+    .addItem('Refresh run summary', 'refreshBenchmarkRunSummary')
+    .addItem('Refresh benchmark dashboard', 'refreshBenchmarkDashboard')
+    .addItem('Record completion notifications', 'recordBenchmarkCompletionNotifications')
     .addItem('Compare two runs…', 'promptBenchmarkRunComparison')
     .addToUi();
 }
@@ -216,10 +223,7 @@ function fcJudge(p,settings,path,method,payload) {
     method,headers:{Authorization:'Basic '+Utilities.base64Encode(p.DOMJUDGE_USERNAME+':'+p.DOMJUDGE_PASSWORD)},contentType:'application/json',muteHttpExceptions:true,...(payload ? {payload:JSON.stringify(payload)} : {})
   });
   if (response.getResponseCode() < 200 || response.getResponseCode() >= 300) {
-    throw new Error(
-      'DOMjudge HTTP ' + response.getResponseCode() + ': ' +
-      response.getContentText()
-    );
+    throw new Error('DOMjudge HTTP ' + response.getResponseCode() + ': ' + response.getContentText());
   }
   return JSON.parse(response.getContentText());
 }

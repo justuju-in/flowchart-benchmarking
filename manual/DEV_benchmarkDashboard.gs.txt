@@ -1,0 +1,121 @@
+/*
+ * Manual helper for the existing DEV – Priya Flowchart Comparison project.
+ * Add this as a NEW file named benchmarkDashboard.gs. Do not replace any
+ * existing .gs file. It is intentionally self-contained.
+ */
+
+const DEV_BENCHMARK_SHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+const DEV_DASHBOARD_HEADERS = [
+  'Run ID', 'Set Name', 'Model', 'Reasoning Level', 'Status', 'Total Items',
+  'AC', 'WA', 'Other Verdicts', 'Errors', 'Success Rate', 'Total Tokens',
+  'Response Time (ms)', 'Estimated Cost (USD)', 'Last Updated At'
+];
+const DEV_NOTIFICATION_HEADERS = ['Run ID', 'Notification Type', 'Run Status', 'Message', 'Recorded At'];
+
+function devDashboardSummary_(run, resultRows) {
+  const summary = {runId: String(run[0] || '').trim(), setName: run[1] || '', model: run[2] || '',
+    reasoningLevel: run[3] || '', total: 0, queued: 0, generated: 0, submitted: 0, ready: 0,
+    ac: 0, wa: 0, otherVerdicts: 0, errors: 0, totalTokens: 0, responseTime: 0, cost: 0};
+  resultRows.forEach(row => {
+    if (String(row[0] || '').trim() !== summary.runId) return;
+    summary.total += 1;
+    const state = String(row[9] || '').trim();
+    const verdict = String(row[12] || '').trim().toUpperCase();
+    if (state === 'QUEUED') summary.queued += 1;
+    if (state === 'GENERATED') summary.generated += 1;
+    if (state === 'JUDGE_SUBMITTED') summary.submitted += 1;
+    if (state === 'VERDICT_READY') summary.ready += 1;
+    if (/ERROR$/.test(state) || state === 'ERROR') summary.errors += 1;
+    if (verdict === 'AC' || verdict === 'ACCEPTED' || verdict === 'CORRECT') summary.ac += 1;
+    else if (verdict === 'WA' || verdict === 'WRONG_ANSWER' || verdict === 'WRONG ANSWER') summary.wa += 1;
+    else if (verdict) summary.otherVerdicts += 1;
+    summary.totalTokens += Number(row[15]) || 0;
+    summary.responseTime += Number(row[16]) || 0;
+    summary.cost += Number(row[18]) || 0;
+  });
+  return summary;
+}
+
+function devDashboardStatus_(summary) {
+  if (!summary.total) return 'NEW';
+  if (summary.ready + summary.errors === summary.total) return summary.errors ? 'COMPLETED_WITH_ERRORS' : 'COMPLETED';
+  if (summary.errors && !summary.queued && !summary.generated && !summary.submitted) return 'FAILED';
+  return summary.queued ? 'QUEUED' : 'RUNNING';
+}
+
+function devDashboardSheet_(ss) {
+  let sheet = ss.getSheetByName('BenchmarkDashboard');
+  if (!sheet) sheet = ss.insertSheet('BenchmarkDashboard');
+  return sheet;
+}
+
+/** Creates or refreshes the BenchmarkDashboard tab. */
+function refreshDevBenchmarkDashboard() {
+  const ss = SpreadsheetApp.openById(DEV_BENCHMARK_SHEET_ID);
+  const runsSheet = ss.getSheetByName('BenchmarkRuns');
+  const resultsSheet = ss.getSheetByName('BenchmarkResults');
+  if (!runsSheet || !resultsSheet) throw new Error('BenchmarkRuns or BenchmarkResults tab not found.');
+  const runs = runsSheet.getDataRange().getValues().slice(1);
+  const resultRows = resultsSheet.getDataRange().getValues().slice(1);
+  const summaries = runs.map(run => {
+    const summary = devDashboardSummary_(run, resultRows);
+    summary.status = devDashboardStatus_(summary);
+    return summary;
+  });
+  const metrics = {completed: 0, completedWithErrors: 0, active: 0, ac: 0, wa: 0, cost: 0};
+  const rows = summaries.map(summary => {
+    if (summary.status === 'COMPLETED') metrics.completed += 1;
+    else if (summary.status === 'COMPLETED_WITH_ERRORS' || summary.status === 'FAILED') metrics.completedWithErrors += 1;
+    else metrics.active += 1;
+    metrics.ac += summary.ac;
+    metrics.wa += summary.wa;
+    metrics.cost += summary.cost;
+    return [summary.runId, summary.setName, summary.model, summary.reasoningLevel, summary.status,
+      summary.total, summary.ac, summary.wa, summary.otherVerdicts, summary.errors,
+      summary.total ? summary.ac / summary.total : 0, summary.totalTokens, summary.responseTime,
+      Number(summary.cost.toFixed(9)), new Date()];
+  });
+  const dashboard = devDashboardSheet_(ss);
+  dashboard.clear();
+  dashboard.getRange(1, 1).setValue('Benchmark Dashboard');
+  dashboard.getRange(3, 1, 1, 7).setValues([['Total Runs', 'Completed', 'Completed with Errors', 'Active', 'Total AC', 'Total WA', 'Total Cost (USD)']]);
+  dashboard.getRange(4, 1, 1, 7).setValues([[summaries.length, metrics.completed, metrics.completedWithErrors,
+    metrics.active, metrics.ac, metrics.wa, Number(metrics.cost.toFixed(9))]]);
+  dashboard.getRange(7, 1, 1, DEV_DASHBOARD_HEADERS.length).setValues([DEV_DASHBOARD_HEADERS]);
+  if (rows.length) dashboard.getRange(8, 1, rows.length, DEV_DASHBOARD_HEADERS.length).setValues(rows);
+  dashboard.setFrozenRows(7);
+  return `Dashboard refreshed for ${summaries.length} benchmark runs.`;
+}
+
+function devNotificationSheet_(ss) {
+  let sheet = ss.getSheetByName('BenchmarkNotifications');
+  if (!sheet) {
+    sheet = ss.insertSheet('BenchmarkNotifications');
+    sheet.getRange(1, 1, 1, DEV_NOTIFICATION_HEADERS.length).setValues([DEV_NOTIFICATION_HEADERS]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+/** Records one completion log entry for each completed/failed run, without duplicates. */
+function recordDevBenchmarkCompletionNotifications() {
+  const ss = SpreadsheetApp.openById(DEV_BENCHMARK_SHEET_ID);
+  const runsSheet = ss.getSheetByName('BenchmarkRuns');
+  const resultsSheet = ss.getSheetByName('BenchmarkResults');
+  if (!runsSheet || !resultsSheet) throw new Error('BenchmarkRuns or BenchmarkResults tab not found.');
+  const resultRows = resultsSheet.getDataRange().getValues().slice(1);
+  const sheet = devNotificationSheet_(ss);
+  const existing = sheet.getDataRange().getValues().slice(1);
+  let created = 0;
+  runsSheet.getDataRange().getValues().slice(1).forEach(run => {
+    const summary = devDashboardSummary_(run, resultRows);
+    const status = devDashboardStatus_(summary);
+    if (!/^COMPLETED|^FAILED/.test(status)) return;
+    const alreadyRecorded = existing.some(row => String(row[0]).trim() === summary.runId && String(row[2]).trim() === status);
+    if (alreadyRecorded) return;
+    const message = `${summary.runId} ${status}: ${summary.ac} AC, ${summary.wa} WA, ${summary.errors} errors, $${summary.cost.toFixed(6)} estimated cost.`;
+    sheet.appendRow([summary.runId, 'RUN_COMPLETED', status, message, new Date()]);
+    created += 1;
+  });
+  return `${created} completion notification(s) recorded.`;
+}
