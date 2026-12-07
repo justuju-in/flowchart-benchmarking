@@ -16,6 +16,9 @@ function onOpen() {
     .addItem('Retry failed submission', 'retryOneBenchmarkSubmission')
     .addItem('Poll next verdict for Run ID…', 'pollNextBenchmarkVerdictForRun')
     .addSeparator()
+    .addItem('Add manual review fields', 'addBenchmarkReviewFields')
+    .addItem('Create benchmark dashboard snapshot', 'refreshBenchmarkDashboard')
+    .addItem('Download active benchmark report as CSV', 'downloadBenchmarkReportCsv')
     .addItem('Compare two runs…', 'promptBenchmarkRunComparison')
     .addToUi();
 }

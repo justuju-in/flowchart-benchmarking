@@ -98,6 +98,94 @@ function ensureBenchmarkResultsCostColumn_(ss) {
   if (!headerCell.getValue()) headerCell.setValue('Estimated Cost (USD)');
 }
 
+/** Add review fields without changing existing result columns or review data. */
+function addBenchmarkReviewFields() {
+  const ss = SpreadsheetApp.openById('1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4');
+  const sheet = ss.getSheetByName('BenchmarkResults');
+  if (!sheet) throw new Error('BenchmarkResults tab not found.');
+  const required = ['Reviewer', 'Review Comment', 'Review Decision', 'Review Reason'];
+  const lastColumn = sheet.getLastColumn();
+  const headers = lastColumn ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0] : [];
+  const missing = required.filter(name => !headers.some(header => String(header).trim().toLowerCase() === name.toLowerCase()));
+  if (!missing.length) return 'Manual review fields already exist in BenchmarkResults.';
+  const extraColumns = lastColumn + missing.length - sheet.getMaxColumns();
+  if (extraColumns > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), extraColumns);
+  sheet.getRange(1, lastColumn + 1, 1, missing.length).setValues([missing]);
+  return 'Added manual review fields to BenchmarkResults: ' + missing.join(', ');
+}
+
+/** Build a snapshot, leaving previous reports and result rows untouched. */
+function buildBenchmarkDashboardRows_(runs, results) {
+  const headers = ['Run ID', 'Set', 'Model', 'Reasoning', 'Run Status', 'Items', 'AC', 'WA', 'Pending', 'Errors', 'Total Tokens', 'Known Cost (USD)', 'Items Without Cost', 'Generation Time (ms)'];
+  const output = [headers];
+  const grouped = {};
+  results.slice(1).forEach(row => {
+    const id = String(row[0] || '').trim();
+    if (id) {
+      if (!grouped[id]) grouped[id] = [];
+      grouped[id].push(row);
+    }
+  });
+  runs.slice(1).forEach(run => {
+    const id = String(run[0] || '').trim();
+    if (!id) return;
+    const items = grouped[id] || [];
+    let ac = 0, wa = 0, pending = 0, errors = 0, tokens = 0, cost = 0, noCost = 0, time = 0;
+    items.forEach(item => {
+      const status = String(item[9] || '').toUpperCase();
+      const verdict = String(item[12] || '').trim().toUpperCase();
+      if (verdict === 'AC' || verdict === 'ACCEPTED' || verdict === 'CORRECT') ac++;
+      if (verdict === 'WA' || verdict === 'WRONG ANSWER') wa++;
+      if (status.includes('ERROR') || status === 'FAILED') errors++;
+      else if (!verdict) pending++;
+      tokens += Number(item[15]) || 0;
+      time += Number(item[16]) || 0;
+      if (item[18] === '' || item[18] == null || !Number.isFinite(Number(item[18]))) noCost++;
+      else cost += Number(item[18]);
+    });
+    output.push([id, run[1] || '', run[2] || '', run[3] || '', run[4] || '', items.length, ac, wa, pending, errors, tokens, noCost === items.length ? '' : cost, noCost, time]);
+  });
+  return output;
+}
+
+function refreshBenchmarkDashboard() {
+  const ss = SpreadsheetApp.openById('1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4');
+  const runs = ss.getSheetByName('BenchmarkRuns');
+  const results = ss.getSheetByName('BenchmarkResults');
+  if (!runs || !results) throw new Error('BenchmarkRuns or BenchmarkResults tab not found.');
+  const rows = buildBenchmarkDashboardRows_(runs.getDataRange().getValues(), results.getDataRange().getValues());
+  let name = 'BenchmarkDashboard', suffix = 1;
+  while (ss.getSheetByName(name)) name = 'BenchmarkDashboard_' + (++suffix);
+  const dashboard = ss.insertSheet(name);
+  dashboard.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
+  dashboard.setFrozenRows(1);
+  ss.setActiveSheet(dashboard);
+  return name + ' created.';
+}
+
+function benchmarkRowsToCsv_(rows) {
+  return rows.map(row => row.map(value => {
+    let text = value == null ? '' : value instanceof Date ? value.toISOString() : String(value);
+    if (/^[\s\t\r]*[=+@-]/.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  }).join(',')).join('\r\n');
+}
+
+/** Download the selected dashboard or comparison without creating Drive files. */
+function downloadBenchmarkReportCsv() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getActiveSheet();
+  const name = sheet.getName();
+  if (!/^Benchmark(Dashboard(?:_\d+)?|Comparison_[A-Za-z0-9_-]+)$/.test(name)) {
+    throw new Error('Open a BenchmarkDashboard or BenchmarkComparison sheet first.');
+  }
+  const csv = benchmarkRowsToCsv_(sheet.getDataRange().getDisplayValues());
+  const payload = JSON.stringify(csv).replace(/</g, '\\u003c');
+  const filename = JSON.stringify(name + '.csv');
+  const html = '<p>Your report is ready.</p><button id="download">Download CSV</button><script>document.getElementById("download").onclick=function(){var a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\\ufeff",' + payload + '],{type:"text/csv;charset=utf-8"}));a.download=' + filename + ';a.click();setTimeout(function(){URL.revokeObjectURL(a.href)},1000)};</script>';
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(350).setHeight(130), 'Download benchmark report');
+}
+
 function getBenchmarkEstimatedCost_(ss, model, usage) {
   const pricingSheet = ss.getSheetByName('ModelPricing');
   if (!pricingSheet) return '';
