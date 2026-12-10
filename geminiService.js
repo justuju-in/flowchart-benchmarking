@@ -36,7 +36,7 @@ function processGemini() {
   } else {
     // Use individual processing
     logEvent(`Using individual processing for ${eligibleRows.length} rows`, cfg.logLevelDebug);
-    return processItemsIndividually(masterSheet, data, eligibleRows);
+    return processItemsIndividually(masterSheet, data, eligibleRows.slice(0, cfg.maxRowCount));
   }
 }
 
@@ -281,7 +281,7 @@ function processGeminiImageRequest(fileId, promptText, temperature = 0) {
     }
     
     const parts = candidates[0].content.parts || [];
-    const textPart = parts.find(part => typeof part.text === "string");
+    const textPart = parts.find(part => !part.thought && typeof part.text === "string");
     
     if (!textPart) {
       logEvent("No text content in Gemini response", getConfig().logLevelError);
@@ -402,7 +402,7 @@ function extractGeminiMetadata(response) {
     metadata.citationMetadata = JSON.stringify(candidate.citationMetadata || {});
     
     // Extract model info
-    metadata.modelVersion = response.modelVersion || getConfig().geminiModel;
+    metadata.modelVersion = response.modelVersion || "";
     metadata.responseId = response.responseId || "";
     
   } catch (error) {
@@ -678,7 +678,7 @@ function processJsonlResults(manifest, jsonlText) {
     }
 
     const parts = obj.response?.candidates?.[0]?.content?.parts || [];
-    const textPart = parts.find(p => typeof p.text === "string");
+    const textPart = parts.find(p => !p.thought && typeof p.text === "string");
     const code = textPart ? cleanCodeBlock(textPart.text) : "";
 
     const ts = master.getRange(rowIndex1, idxTimestamp+1).getValue();
@@ -692,10 +692,11 @@ function processJsonlResults(manifest, jsonlText) {
     const finishReason = obj.response?.candidates?.[0]?.finishReason || cfg.defaultFinishReason;
     const safety = JSON.stringify(obj.response?.candidates?.[0]?.safetyRatings || []);
     const cite   = JSON.stringify(obj.response?.candidates?.[0]?.citationMetadata || {});
-    const modelVersion = obj.response?.modelVersion || cfg.geminiModel;
+    const requestedModel = manifest.model || obj.response?.modelVersion || "";
+    const modelVersion = obj.response?.modelVersion || "";
 
     master.getRange(rowIndex1, idxCodeURL+1).setValue(codeUrl);
-    master.getRange(rowIndex1, idxModelUsed+1).setValue(cfg.geminiModel);
+    master.getRange(rowIndex1, idxModelUsed+1).setValue(requestedModel);
     master.getRange(rowIndex1, idxPromptVersion+1).setValue(cfg.promptVersion);
     master.getRange(rowIndex1, idxGenTimestamp+1).setValue(new Date());
 
@@ -706,7 +707,7 @@ function processJsonlResults(manifest, jsonlText) {
     master.getRange(rowIndex1, idxSafety+1).setValue(safety);
     master.getRange(rowIndex1, idxFinish+1).setValue(finishReason);
     master.getRange(rowIndex1, idxCite+1).setValue(cite);
-    master.getRange(rowIndex1, idxModelVer+1).setValue(modelVersion);
+    if (idxModelVer >= 0) master.getRange(rowIndex1, idxModelVer+1).setValue(modelVersion);
     master.getRange(rowIndex1, idxRespId+1).setValue(obj.response?.responseId || "");
     master.getRange(rowIndex1, idxThoughtTok+1).setValue(usage.thoughtsTokenCount || 0);
     const ptd = usage.promptTokensDetails || [];

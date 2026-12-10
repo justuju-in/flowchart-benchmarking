@@ -24,7 +24,7 @@ var CONFIG = {
   SafetyRatingsColumnName: "Safety Ratings",
   FinishReasonColumnName: "Finish Reason",
   CitationMetadataColumnName: "Citation Metadata",
-  ModelVersionColumnName: "Model Used",
+  ModelVersionColumnName: "Model Version",
   ResponseIdColumnName: "Response ID",
   ThoughtsTokenCountColumnName: "Thoughts Token Count",
   TextTokenCountColumnName: "Text Token Count",
@@ -143,6 +143,14 @@ function getConfig() {
       config[propertyMap[propertyName]] = properties[propertyName];
     }
   });
+
+  const evaluationModel = String(properties.FORM_EVALUATION_GEMINI_MODEL || "").trim();
+  if (evaluationModel) {
+    config.geminiModel = evaluationModel;
+    // The copied-form timer processes and judges individual requests in one pass.
+    // Batch jobs require a separate results poller.
+    config.IsBatchMode = false;
+  }
 
   config.domjudgeApiUrl = String(config.domjudgeApiUrl || "").replace(/\/+$/, "");
   // A separate admin account is optional for the copied test environment.
