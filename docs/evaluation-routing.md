@@ -45,3 +45,11 @@ tab first. It appends comparison rows for completed submissions made with a
 different model, retaining the old submission, verdict, and code link as baseline
 fields. It does not overwrite baseline rows or automatically replay historical
 submissions when the shared default is changed.
+
+When code generation holds the script lock, a new Form event is deferred rather
+than waiting until it times out. The recurring pipeline checks original Form
+responses against saved results and recovers missing recent entries once. Its
+`EVALUATION_RESPONSE_CURSOR` Script Property tracks the last checked Form row.
+On first use it starts after the most recent response already represented in the
+results; it does not replay unrelated copied history. An invalid destination
+keeps that response pending and records an error instead of skipping it.

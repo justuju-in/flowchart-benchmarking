@@ -111,6 +111,63 @@ function isEvaluationDestinationRow_(sheet, row) {
   } catch (error) { console.error(error.message); return false; }
 }
 
+/** A Drive upload identifies its original Form response even if destination
+ * date formatting differs. Model-comparison rows already count as recorded. */
+function evaluationResponseKey_(row) {
+  var email = String(row[1] || '').trim().toLowerCase();
+  var code = String(row[2] || '').match(/\bFCP\d{3}\b/i);
+  var url = String(row[3] || '');
+  var file = url.match(/[?&]id=([\w-]+)|\/d\/([\w-]+)/);
+  return email && code && file ? [email, code[0].toUpperCase(), file[1] || file[2]].join('|') : '';
+}
+
+/** Recover Form events that timed out while another execution held the lock.
+ * Called only by the locked pipeline. The cursor prevents replaying history. */
+function reconcileEvaluationFormResponses_(source, destinations) {
+  var responses = source.getSheetByName(getConfig().sourceResponseSheet);
+  if (!responses || responses.getLastRow() < 2) return 0;
+  var known = {};
+  destinations.forEach(function(sheet) {
+    sheet.getDataRange().getDisplayValues().slice(1).forEach(function(row) {
+      var key = evaluationResponseKey_(row); if (key) known[key] = true;
+    });
+  });
+  var props = PropertiesService.getScriptProperties();
+  var cursor = Number(props.getProperty('EVALUATION_RESPONSE_CURSOR') || 0);
+  if (!cursor) {
+    // Start after the latest response already represented by an evaluation.
+    // Do not import unrelated historical Form rows in a copied workbook.
+    for (var i = 2; i <= responses.getLastRow(); i++) {
+      var item = extractFormSubmissionEventData_({range: responses.getRange(i, 1)});
+      if (known[evaluationResponseKey_([item.timestamp, item.email, item.problemCode, item.flowchartUrl])]) cursor = i;
+    }
+    if (!cursor) cursor = responses.getLastRow();
+    props.setProperty('EVALUATION_RESPONSE_CURSOR', String(cursor));
+  }
+  var recovered = 0;
+  for (var rowNumber = cursor + 1; rowNumber <= responses.getLastRow(); rowNumber++) {
+    try {
+      var item = extractFormSubmissionEventData_({range: responses.getRange(rowNumber, 1)});
+      var key = evaluationResponseKey_([item.timestamp, item.email, item.problemCode, item.flowchartUrl]);
+      if (!key) throw new Error('Missing email, FCP code, or flowchart upload.');
+      if (!known[key]) {
+        var target = resolveEvaluationDestination_(source, item.email);
+        var result = createMasterSheetRow(item);
+        while (result.length < target.getLastColumn()) result.push('');
+        target.appendRow(result);
+        SpreadsheetApp.flush();
+        known[key] = true;
+        recovered++;
+      }
+      props.setProperty('EVALUATION_RESPONSE_CURSOR', String(rowNumber));
+    } catch (error) {
+      recordEvaluationRoutingError_(responses.getRange(rowNumber, 1), error);
+      throw error; // Keep this response pending; never skip or redirect it.
+    }
+  }
+  return recovered;
+}
+
 /** Runs common and registered destinations under one lock. Each destination
  * uses the same shared model. A broken destination does not redirect its data. */
 function runEvaluationPipeline() {
@@ -128,6 +185,8 @@ function runEvaluationPipeline() {
       try { destinations.push(openEvaluationRoute_(source, route)); }
       catch (error) { errors.push(error.message); }
     });
+    try { reconcileEvaluationFormResponses_(source, destinations); }
+    catch (error) { errors.push('Form response recovery: ' + error.message); }
     var seen = {};
     destinations.forEach(function(sheet) {
       var identity = evaluationSheetIdentity_(sheet);

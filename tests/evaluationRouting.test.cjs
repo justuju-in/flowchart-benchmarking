@@ -5,14 +5,14 @@ const vm = require('node:vm');
 const headers = ['Timestamp','Email Address','Problem Number','Upload your Flowchart','Status','Code File URL','Model Used','Submission ID','Submission Status','Verdict'];
 function env(routes = []) {
   const properties = {EVALUATION_SHEET:'EvaluationSubmissions'};
-  const ctx = vm.createContext({console:{log(){},error(){}}, PropertiesService:{getScriptProperties:()=>({getProperties:()=>properties,getProperty:k=>properties[k]})}});
+  const ctx = vm.createContext({console:{log(){},error(){}}, PropertiesService:{getScriptProperties:()=>({getProperties:()=>properties,getProperty:k=>properties[k],setProperty:(k,v)=>{properties[k]=v;}})}});
   ['config.js','geminiConfig.js','formSubmissionProcess.js','evaluationRouting.js','sheetUtils.js'].forEach(f=>vm.runInContext(fs.readFileSync(f,'utf8'),ctx));
   const makeBook = id => ({getId:()=>id,sheets:[],getSheetByName(name){return this.sheets.find(s=>s.getName()===name)||null;},getSheets(){return this.sheets;}});
   const source = makeBook('source'), external = makeBook('external');
   function sheet(book,name,id,rows) {
     const out = {getName:()=>name,getSheetId:()=>id,getParent:()=>book,getLastRow:()=>rows.length,getLastColumn:()=>rows[0]?.length||0,
       getDataRange:()=>({getValues:()=>rows,getDisplayValues:()=>rows}),
-      appendRow:r=>rows.push(Array.from(r)),getRange:(r,c,n=1,m=1)=>({getValues:()=>rows.slice(r-1,r-1+n).map(v=>v.slice(c-1,c-1+m)),getDisplayValues:()=>rows.slice(r-1,r-1+n).map(v=>v.slice(c-1,c-1+m)),setValue:v=>{while(rows.length<r)rows.push([]);rows[r-1][c-1]=v;},setNote:v=>{out.note=v;},setFontWeight(){}}),rows};
+      appendRow:r=>rows.push(Array.from(r)),getRange:(r,c,n=1,m=1)=>({getRow:()=>r,getSheet:()=>out,getValues:()=>rows.slice(r-1,r-1+n).map(v=>v.slice(c-1,c-1+m)),getDisplayValues:()=>rows.slice(r-1,r-1+n).map(v=>v.slice(c-1,c-1+m)),setValue:v=>{while(rows.length<r)rows.push([]);rows[r-1][c-1]=v;},setNote:v=>{out.note=v;},setFontWeight(){}}),rows};
     book.sheets.push(out);return out;
   }
   const shared=sheet(source,'EvaluationSubmissions',1,[headers.slice()]);
@@ -22,7 +22,7 @@ function env(routes = []) {
   ctx.SpreadsheetApp={getActiveSpreadsheet:()=>source,openById:id=>{if(id==='external')return external;throw new Error('Permission denied');},flush(){}};
   ctx.ScriptApp={getProjectTriggers:()=>[{getHandlerFunction:()=> 'runCopiedFormPipeline'}]};
   ctx.LockService={getScriptLock:()=>({waitLock(){},tryLock:()=>true,releaseLock(){ctx.released=true;}})};
-  return {ctx,source,external,shared,personal,other,config,properties};
+  return {ctx,source,external,shared,personal,other,config,properties,sheet};
 }
 test('shared model is 3.8 Flash after initialization and in both result contexts',()=>{
   const {ctx,personal,source,properties}=env();ctx.initGeminiConfig();
@@ -102,4 +102,31 @@ test('form setup replaces obsolete named timers once and preserves unrelated tri
   ctx.ScriptApp={getProjectTriggers:()=>triggers,deleteTrigger:t=>{removed.push(t.getHandlerFunction());triggers=triggers.filter(x=>x!==t);},newTrigger:name=>({timeBased:()=>({everyMinutes:n=>({create:()=>{created.push([name,n]);triggers.push({getHandlerFunction:()=>name});}})})})};
   ctx.ensureEvaluationPipelineTrigger_();ctx.ensureEvaluationPipelineTrigger_();
   assert.deepEqual(removed,['runMemberEvaluationPipeline']);assert.deepEqual(created,[['runEvaluationPipeline',5]]);
+});
+
+test('busy processing lock defers form delivery without creating a duplicate',()=>{
+ const {ctx,source,shared}=env();let noted=false;
+ ctx.LockService={getScriptLock:()=>({tryLock:()=>false})};
+ const range={getSheet:()=>({getRange:()=>({setNote:()=>{noted=true;}})}),getRow:()=>2};
+ assert.match(ctx.processFormSubmission({range,source}),/waiting for automatic recovery/);
+ assert.equal(shared.rows.length,1);assert.equal(noted,true);
+});
+test('missed responses after the last known evaluation are recovered once in the configured destination',()=>{
+ const {ctx,source,shared,personal,properties,sheet}=env([['member@example.org','https://docs.google.com/spreadsheets/d/source/edit#gid=2','TRUE','']]);
+ const known=['earlier','someone@example.org','FCP002 Print User Input','https://drive.google.com/open?id=known'];
+ const pending=['later','member@example.org','FCP010 Max','https://drive.google.com/open?id=missing'];
+ sheet(source,'Form Responses 4',5,[['Timestamp','Email Address','Problem Number','Upload your Flowchart'],known,pending]);
+ shared.rows.push([...known,'VERDICT_READY']);
+ assert.equal(ctx.reconcileEvaluationFormResponses_(source,[shared,personal]),1);
+ assert.equal(personal.rows[1][2],'FCP010 Max');assert.equal(personal.rows[1][4],'NEW');
+ assert.equal(properties.EVALUATION_RESPONSE_CURSOR,'3');
+ assert.equal(ctx.reconcileEvaluationFormResponses_(source,[shared,personal]),0);
+ assert.equal(personal.rows.length,2);assert.equal(shared.rows[1][4],'VERDICT_READY');
+});
+test('failed recovery keeps the cursor before the affected response and never falls back',()=>{
+ const {ctx,source,shared,personal,properties,sheet}=env([['member@example.org','broken','TRUE','']]);
+ properties.EVALUATION_RESPONSE_CURSOR='1';
+ sheet(source,'Form Responses 4',5,[['Timestamp','Email Address','Problem Number','Upload your Flowchart'],['later','member@example.org','FCP010 Max','https://drive.google.com/open?id=missing']]);
+ assert.throws(()=>ctx.reconcileEvaluationFormResponses_(source,[shared,personal]),/tab link/);
+ assert.equal(properties.EVALUATION_RESPONSE_CURSOR,'1');assert.equal(shared.rows.length,1);assert.equal(personal.rows.length,1);
 });

@@ -9,7 +9,11 @@
  */
 function processFormSubmission(e) {
   var lock = LockService.getScriptLock();
-  lock.waitLock(30000);
+  if (!lock.tryLock(1000)) {
+    // The form response is durable; the recurring pipeline recovers it.
+    if (e && e.range) recordEvaluationRoutingError_(e.range, new Error('Waiting for the automatic evaluation pipeline. Do not resubmit.'));
+    return 'Response saved in the Form sheet; waiting for automatic recovery.';
+  }
   try {
     if (!e || !e.range) {
       throw new Error("This function must run from a spreadsheet form-submit trigger.");
