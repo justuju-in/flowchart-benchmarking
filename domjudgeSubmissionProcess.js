@@ -131,6 +131,11 @@ function triggerDomJudgeProcessing() {
  * @return {Object<string, boolean>} Form-response identity keys.
  */
 function getCopiedFormSubmissionKeys_(spreadsheet) {
+  // Form identities and Meta belong to the source workbook, even when the
+  // selected results destination is a different Google spreadsheet.
+  if (typeof EVALUATION_CONTEXT_ !== "undefined" && EVALUATION_CONTEXT_) {
+    spreadsheet = EVALUATION_CONTEXT_.source;
+  }
   var responseSheet = spreadsheet.getSheetByName(getConfig().sourceResponseSheet);
   if (!responseSheet || responseSheet.getLastRow() < 2) {
     return {};
@@ -219,6 +224,7 @@ function findCopiedResponseValueColumn_(rows, pattern) {
  * submission is made.
  */
 function isCopiedFormSubmission_(sheet, data, rowIndex, copiedFormSubmissionKeys) {
+  if (!isEvaluationDestinationRow_(sheet, data[rowIndex])) return false;
   var email = getSheetValueByColumnName(data, rowIndex, sheet, getConfig().EmailAddressColumnName);
   var problem = getSheetValueByColumnName(data, rowIndex, sheet, getConfig().ProblemNumberColumnName);
   var flowchartUrl = getSheetValueByColumnName(data, rowIndex, sheet, getConfig().UploadFlowchartColumnName);

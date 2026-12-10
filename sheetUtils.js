@@ -165,6 +165,10 @@ function appendRowToSheet(sheet, rowData) {
  * @returns {Sheet} The sheet object.
  */
 function getOrCreateSheet(sheetName, headers) {
+  if (typeof EVALUATION_CONTEXT_ !== "undefined" && EVALUATION_CONTEXT_ &&
+      sheetName === EVALUATION_CONTEXT_.sheet.getName()) {
+    return EVALUATION_CONTEXT_.sheet;
+  }
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var sheet = ss.getSheetByName(sheetName);
   

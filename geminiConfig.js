@@ -10,9 +10,8 @@
 function initGeminiConfig() {
   // Add Gemini API configuration
   CONFIG.geminiApiKeyProperty = "GEMINI_API_KEY";
-  // The previous gemini-2.5-pro model is no longer available to this
-  // project. This is the model recommended by the Gemini API response.
-  CONFIG.geminiModel = "gemini-3.1-pro-preview";
+  // Shared default for every user; GEMINI_MODEL can override it project-wide.
+  CONFIG.geminiModel = "gemini-3.8-flash";
   CONFIG.geminiTemperature = 0;
   CONFIG.geminiEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/";
   

@@ -53,7 +53,7 @@ function benchmarkRunProblemCode_(value) {
 function createBenchmarkRun() {
   return createConfiguredBenchmarkRun(
     'BenchmarkSetA',
-    'gemini-3.1-pro-preview',
+    getConfig().geminiModel,
     'medium'
   );
 }
@@ -134,7 +134,7 @@ function showBenchmarkRunDialog() {
     <style>body{font:14px Arial;padding:16px}label{display:block;margin-top:12px}select,input,button{width:100%;box-sizing:border-box;padding:8px;margin-top:4px}button{margin-top:18px;background:#1a73e8;color:#fff;border:0;border-radius:4px}</style>
     <h3>Start benchmark run</h3>
     <label>Benchmark set<select id="set" onchange="updateSample()"><option>BenchmarkSetA</option><option>BenchmarkSetB</option><option>${BENCHMARK_PILOT_TAB}</option></select></label>
-    <label>Gemini model<input id="model" value="gemini-3.1-pro-preview"></label>
+    <label>Gemini model<input id="model" value="${getConfig().geminiModel}"></label>
     <label>Reasoning level<select id="reasoning"><option>low</option><option selected>medium</option><option>high</option></select></label>
     <label>Sample size<input id="sample" type="number" min="1" step="1" value="5"></label>
     <label><input id="full" type="checkbox" style="width:auto" onchange="updateSample()"> Use full set</label>

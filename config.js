@@ -61,7 +61,7 @@ var CONFIG = {
   domjudgePass: "",
   // gemini-2.5-pro is retired for this project. Keep this default aligned
   // with the runtime configuration in geminiConfig.js.
-  geminiModel: "gemini-3.1-pro-preview",
+  geminiModel: "gemini-3.8-flash",
   geminiTemperature: 0,
   CannotProcessStatus: "CANNOT_PROCESS",
   // Use base endpoint for Gemini API with models path
@@ -145,6 +145,11 @@ function getConfig() {
   });
 
   config.domjudgeApiUrl = String(config.domjudgeApiUrl || "").replace(/\/+$/, "");
+  // One shared model setting applies to common and registered result destinations.
+  if (properties.GEMINI_MODEL) config.geminiModel = properties.GEMINI_MODEL;
+  if (typeof EVALUATION_CONTEXT_ !== "undefined" && EVALUATION_CONTEXT_) {
+    config.masterSheet = EVALUATION_CONTEXT_.sheet.getName();
+  }
   // A separate admin account is optional for the copied test environment.
   config.domjudgeAdminUser = config.domjudgeAdminUser || config.domjudgeUser;
   config.domjudgeAdminPass = config.domjudgeAdminPass || config.domjudgePass;

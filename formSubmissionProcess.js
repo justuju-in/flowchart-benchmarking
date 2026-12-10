@@ -8,6 +8,8 @@
  * @param {Object} e - The form submission event.
  */
 function processFormSubmission(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
   try {
     if (!e || !e.range) {
       throw new Error("This function must run from a spreadsheet form-submit trigger.");
@@ -15,13 +17,19 @@ function processFormSubmission(e) {
 
     var submissionData = extractFormSubmissionEventData_(e);
     var spreadsheet = e.source || e.range.getSheet().getParent();
-    var masterSheet = spreadsheet.getSheetByName(getConfig().masterSheet);
-    if (!masterSheet) {
-      masterSheet = spreadsheet.insertSheet(getConfig().masterSheet);
-      masterSheet.appendRow(getConfig().masterSheetColumns);
-      masterSheet.getRange(1, 1, 1, getConfig().masterSheetColumns.length)
-        .setFontWeight("bold");
-    }
+    var masterSheet = resolveEvaluationDestination_(spreadsheet, submissionData.email);
+    var destinationName = masterSheet.getName();
+
+    // Multiple trigger owners may receive the same form event. Locking and
+    // checking the saved event fields prevents two ledger rows for one response.
+    var expected = [submissionData.timestamp, submissionData.email, submissionData.problemCode, submissionData.flowchartUrl];
+    var existingRows = masterSheet.getDataRange().getDisplayValues();
+    var duplicate = existingRows.slice(1).some(function(row) {
+      return expected.every(function(value, index) {
+        return String(row[index] || "").trim() === String(value || "").trim();
+      });
+    });
+    if (duplicate) return "This form response is already recorded.";
 
     var newRow = createMasterSheetRow(submissionData);
     while (newRow.length < masterSheet.getLastColumn()) {
@@ -29,10 +37,14 @@ function processFormSubmission(e) {
     }
     masterSheet.appendRow(newRow);
     SpreadsheetApp.flush();
-    console.log("New form submission added to Master.");
+    ensureEvaluationPipelineTrigger_();
+    console.log("New form submission added to " + destinationName + ".");
   } catch (err) {
+    if (e && e.range) recordEvaluationRoutingError_(e.range, err);
     console.error(err && err.stack ? err.stack : err);
     throw err;
+  } finally {
+    lock.releaseLock();
   }
 }
 
@@ -105,16 +117,7 @@ function installCopiedFormPipelineTrigger() {
 
 /** Runs the copied-form pipeline. Historical Master rows are filtered out. */
 function runCopiedFormPipeline() {
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(1000)) return "Another copied-form pipeline run is active.";
-  try {
-    processGemini();
-    triggerDomJudgeProcessing();
-    triggerVerdictPolling();
-    return "Copied-form pipeline completed.";
-  } finally {
-    lock.releaseLock();
-  }
+  return runEvaluationPipeline();
 }
 
 /**
