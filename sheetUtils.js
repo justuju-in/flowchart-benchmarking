@@ -114,7 +114,11 @@ function getSheetValueByColumnName(data, rowIndex, sheet, columnName) {
 function setCellValueByColumnName(sheet, row, columnName, value) {
   try {
     const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-    const col = headers.indexOf(columnName) + 1; // Convert to 1-based index
+    const exactIndex = headers.indexOf(columnName);
+    const matchingIndex = exactIndex >= 0 ? exactIndex : headers.findIndex(
+      header => String(header).trim().toLowerCase() === columnName.toLowerCase()
+    );
+    const col = matchingIndex + 1; // Convert to 1-based index
     
     if (col === 0) { // Not found
       console.error(`Column '${columnName}' not found in sheet`);
@@ -189,7 +193,11 @@ function getOrCreateSheet(sheetName, headers) {
  */
 function getColumnIndexByName(sheet, columnName) {
   const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-  const colIndex = headers.indexOf(columnName) + 1; // +1 for 1-based index
+  const exactIndex = headers.indexOf(columnName);
+  const matchingIndex = exactIndex >= 0 ? exactIndex : headers.findIndex(
+    header => String(header).trim().toLowerCase() === columnName.toLowerCase()
+  );
+  const colIndex = matchingIndex + 1; // +1 for 1-based index
   
   if (colIndex === 0) { // Not found (indexOf returns -1)
     logEvent(`Column '${columnName}' not found in sheet`, getConfig().logLevelWarning);

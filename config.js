@@ -24,7 +24,7 @@ var CONFIG = {
   SafetyRatingsColumnName: "Safety Ratings",
   FinishReasonColumnName: "Finish Reason",
   CitationMetadataColumnName: "Citation Metadata",
-  ModelVersionColumnName: "Model Used",
+  ModelVersionColumnName: "Model Version",
   ResponseIdColumnName: "Response ID",
   ThoughtsTokenCountColumnName: "Thoughts Token Count",
   TextTokenCountColumnName: "Text Token Count",
