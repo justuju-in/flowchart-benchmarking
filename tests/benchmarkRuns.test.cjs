@@ -26,3 +26,43 @@ test('invalid item status is an error, never an accepted completed item',()=>{co
 test('the real prompt prefix is stored as literal text rather than a Sheet formula',()=>{const {ctx,tabs}=benchmarkEnvironment();ctx.getPrompt=()=> '=================TASK\nPreserve logic';ctx.createConfiguredBenchmarkRun('BenchmarkSetA','gemini-test','medium','all');const index=tabs.BenchmarkRuns.rows[0].indexOf('Prompt Text');assert.equal(tabs.BenchmarkRuns.rows[1][index],'=================TASK\nPreserve logic');});
 
 test('historical reconciliation does not fabricate a missing historical finish time',()=>{const {ctx,tabs,ss}=benchmarkEnvironment();ctx.createConfiguredBenchmarkRun('BenchmarkSetA','gemini-test','medium','all');ctx.queueBenchmarkRun();tabs.BenchmarkResults.rows.slice(1).forEach(r=>{r[9]='VERDICT_READY';r[12]='AC';});ctx.refreshBenchmarkRunStatus_(ss,'RUN-001',{historical:true});assert.equal(tabs.BenchmarkRuns.rows[1][4],'COMPLETED');assert.equal(tabs.BenchmarkRuns.rows[1][6],'');});
+
+test('only an untouched queue is QUEUED; mixed progress stays RUNNING until terminal', () => {
+  const {ctx} = benchmarkEnvironment();
+  const status = (...states) => {
+    const rows = states.map(state => {
+      const row = ['RUN-1'];
+      row[9] = state;
+      if (state === 'VERDICT_READY') row[12] = 'WA';
+      return row;
+    });
+    return ctx.benchmarkRunStatusFromSummary_(ctx.calculateBenchmarkRunSummary_(['RUN-1'], rows));
+  };
+  assert.equal(status(),'NEW');
+  assert.equal(status('QUEUED','QUEUED'),'QUEUED');
+  for (const stage of ['GENERATING','PROCESSING','GENERATED','SUBMITTING','JUDGE_SUBMITTED']) {
+    assert.equal(status(stage,'QUEUED'),'RUNNING');
+    assert.equal(status(stage,'SUBMISSION_ERROR'),'RUNNING');
+  }
+  assert.equal(status('VERDICT_READY','QUEUED'),'RUNNING');
+  assert.equal(status('GENERATION_ERROR','QUEUED'),'RUNNING');
+  assert.equal(status('VERDICT_READY','VERDICT_READY'),'COMPLETED');
+  assert.equal(status('VERDICT_READY','POLL_REVIEW_ERROR'),'COMPLETED_WITH_ERRORS');
+  assert.equal(status('GENERATION_ERROR','SUBMISSION_ERROR'),'FAILED');
+});
+
+test('mark parent running before generation and do not signal early completion on failure', () => {
+  const {ctx,tabs} = benchmarkEnvironment();
+  ctx.createFixedBenchmarkPilot();
+  ctx.createConfiguredBenchmarkRun('BenchmarkPilotV1','gemini-test','medium','all');
+  ctx.queueBenchmarkRun();
+  const run = tabs.BenchmarkRuns.rows[1];
+  assert.equal(run[4],'QUEUED');
+  let observed;
+  ctx.getFileIdFromUrl = () => { observed = run[4]; throw new Error('fixture generation failure'); };
+  assert.throws(()=>ctx.generateOneBenchmarkItem_('RUN-001'),/fixture generation failure/);
+  assert.equal(observed,'RUNNING');
+  assert.equal(run[4],'RUNNING');
+  assert.ok(!run[6]);
+  assert.ok(!tabs.BenchmarkNotifications);
+});

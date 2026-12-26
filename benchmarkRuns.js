@@ -463,6 +463,7 @@ function generateOneBenchmarkItem_(targetRunId, targetRow) {
   const problemCode = String(problemText).split(' ')[0].trim();
 
   resultsSheet.getRange(rowNumber, 10).setValue('GENERATING');
+  refreshBenchmarkRunSafely_(ss, String(runId));
   SpreadsheetApp.flush();
 
   try {
@@ -513,15 +514,6 @@ function generateOneBenchmarkItem_(targetRunId, targetRow) {
     resultsSheet.getRange(rowNumber, 18).setValue('');
     resultsSheet.getRange(rowNumber, 19).setValue(estimatedCost);
 
-    // Parent run ko RUNNING mark karo.
-    const runRows = runsSheet.getDataRange().getValues();
-    for (let i = 1; i < runRows.length; i++) {
-      if (String(runRows[i][0]) === String(runId)) {
-        runsSheet.getRange(i + 1, 5).setValue('RUNNING');
-        break;
-      }
-    }
-
     refreshBenchmarkRunSafely_(ss, String(runId));
     return `${runId}: ${problemCode} code generated and saved.`;
 
@@ -566,10 +558,12 @@ function submitOneBenchmarkItem_(targetRunId, targetRow) {
 
   if (item[11]) {
     resultsSheet.getRange(rowNumber,10).setValue('JUDGE_SUBMITTED');
+    refreshBenchmarkRunSafely_(ss, String(runId));
     return 'Existing submission retained. Poll its verdict; no second submission was sent.';
   }
   // Submit se pehle status save karte hain.
   resultsSheet.getRange(rowNumber, 10).setValue('SUBMITTING');
+  refreshBenchmarkRunSafely_(ss, String(runId));
   SpreadsheetApp.flush();
 
   try {
@@ -665,6 +659,7 @@ function pollOneBenchmarkVerdict_(targetRunId, targetRow) {
       throw error;
     }
     if (!verdict) {
+      refreshBenchmarkRunSafely_(ss, String(item[0]));
       return `${problemCode} (${submissionId}) is still waiting for a verdict.`;
     }
 
@@ -761,8 +756,7 @@ function benchmarkRunStatusFromSummary_(summary) {
   if (summary.invalidStatuses) return 'FAILED';
   if (summary.errors === summary.total) return 'FAILED';
   if (summary.ready + summary.errors === summary.total) return summary.errors ? 'COMPLETED_WITH_ERRORS' : 'COMPLETED';
-  if (summary.errors && !summary.queued && !summary.generated && !summary.submitted) return 'FAILED';
-  if (summary.queued) return 'QUEUED';
+  if (summary.queued === summary.total) return 'QUEUED';
   return 'RUNNING';
 }
 
