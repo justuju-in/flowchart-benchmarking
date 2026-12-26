@@ -8,6 +8,31 @@ function createBenchmarkView_(ss,base,rows) {
   return sheet;
 }
 
+/**
+ * Write the operational dashboard in one predictable tab.
+ *
+ * BenchmarkRuns and BenchmarkResults remain the immutable source records. The
+ * dashboard is a derived, live report, so creating a new tab for every refresh
+ * made the workbook hard to use and hid the current result among stale copies.
+ */
+function writeBenchmarkDashboard_(ss, rows) {
+  let sheet = ss.getSheetByName('BenchmarkDashboard');
+  if (!sheet) sheet = ss.insertSheet('BenchmarkDashboard');
+
+  const width = Math.max(...rows.map(row => row.length));
+  const padded = rows.map(row => {
+    const copy = row.map(value => typeof value === 'string' && value.startsWith('=') ? "'" + value : value);
+    while (copy.length < width) copy.push('');
+    return copy;
+  });
+  if (sheet.getMaxRows() < padded.length) sheet.insertRowsAfter(sheet.getMaxRows(), padded.length - sheet.getMaxRows());
+  if (sheet.getMaxColumns() < width) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
+  sheet.getDataRange().clearContent();
+  sheet.getRange(1, 1, padded.length, width).setValues(padded);
+  sheet.setFrozenRows(4);
+  return sheet;
+}
+
 function buildBenchmarkGroupedRows_(values) {
   const headers=values[0]||[];
   const providerColumn=headers.indexOf('Provider');
@@ -33,11 +58,25 @@ function refreshBenchmarkDashboardSnapshot_() {
   const ss=SpreadsheetApp.openById(getBenchmarkSpreadsheetId_());
   const runs=ss.getSheetByName('BenchmarkRuns'),results=ss.getSheetByName('BenchmarkResults');
   if(!runs||!results)throw new Error('Benchmark run/result tabs are missing.');
-  const summary=buildBenchmarkRunSummaryRows_(runs.getDataRange().getValues().slice(1),results.getDataRange().getValues().slice(1),new Date());
-  const grouped=buildBenchmarkGroupedRows_(results.getDataRange().getValues());
-  const rows=[['Benchmark Dashboard — '+new Date().toISOString()],[],['Run summaries'],BENCHMARK_RUN_SUMMARY_HEADERS.slice(),...summary,[],['Grouped results'],...grouped];
-  const view=createBenchmarkView_(ss,'BenchmarkDashboard',rows);
-  return view.getName()+' created with grouped results and average time. Previous snapshots were kept.';
+  const now=new Date();
+  const resultValues=results.getDataRange().getValues();
+  const summary=buildBenchmarkRunSummaryRows_(runs.getDataRange().getValues().slice(1),resultValues.slice(1),now);
+  // This is the presentation dashboard, not an operational queue. Keep only
+  // finished runs so incomplete, old or empty records cannot bury real results.
+  const finished=summary.filter(row=>/^(COMPLETED|COMPLETED_WITH_ERRORS)$/.test(String(row[4]||'')));
+  const finishedIds=new Set(finished.map(row=>String(row[0])));
+  const finishedResults=[resultValues[0],...resultValues.slice(1).filter(row=>finishedIds.has(String(row[0]||'')))];
+  const dashboard=buildBenchmarkDashboardData_(finished);
+  const metrics=dashboard.metrics;
+  const grouped=buildBenchmarkGroupedRows_(finishedResults);
+  const rows=[
+    ['Benchmark Dashboard — Finished Runs'],[],
+    ['Completed Runs',metrics.completed,'Completed With Errors',metrics.completedWithErrors,'Total Items',finished.reduce((sum,row)=>sum+(Number(row[5])||0),0),'Total AC',metrics.ac,'Total WA',metrics.wa,'Total Cost (USD)',metrics.cost],
+    [],['Run summaries'],BENCHMARK_DASHBOARD_HEADERS.slice(),...dashboard.rows,
+    [],['Grouped results'],...grouped
+  ];
+  const view=writeBenchmarkDashboard_(ss,rows);
+  return view.getName()+' refreshed with finished run summaries and grouped results.';
 }
 
 function sanitizeBenchmarkError_(value) {

@@ -283,19 +283,25 @@ function queueBenchmarkRun() {
     throw new Error('BenchmarkRuns or BenchmarkResults tab not found.');
   }
 
-  // Latest NEW run find karo.
+  // Select the latest *snapshotted* NEW run. Historical NEW rows predate
+  // immutable receipts, so they must never block a newly-created run.
   const runValues = runsSheet.getDataRange().getValues();
+  const runHeaders = runValues[0] || [];
+  const requiredSnapshotFields = ['Dataset Hash', 'Prompt SHA256', 'Mapping Version', 'Mapping JSON'];
+  const requiredSnapshotColumns = requiredSnapshotFields.map(name => runHeaders.indexOf(name));
   let runRow = -1;
 
   for (let i = runValues.length - 1; i >= 1; i--) {
-    if (String(runValues[i][4]).trim() === 'NEW') {
+    const isNew = String(runValues[i][4]).trim() === 'NEW';
+    const hasSnapshot = requiredSnapshotColumns.every(column => column >= 0 && String(runValues[i][column] || '').trim());
+    if (isNew && hasSnapshot) {
       runRow = i + 1;
       break;
     }
   }
 
   if (runRow === -1) {
-    throw new Error('No NEW benchmark run found.');
+    throw new Error('No snapshotted NEW benchmark run found. Create a new run before queueing; historical NEW runs are preserved and skipped.');
   }
 
   const run = runValues[runRow - 1];
