@@ -145,9 +145,11 @@ function processItemsIndividually(sheet, data, rowIndices) {
       if (success) {
         successCount++;
       } else {
+        recordEvaluationItemError_(sheet, rowIndex + 1, 'Code generation or Drive save failed. See event-log for details.');
         failureCount++;
       }
     } catch (error) {
+      recordEvaluationItemError_(sheet, rowIndex + 1, error.message);
       logEvent(`Error processing row ${rowIndex + 1}: ${error.message}`, getConfig().logLevelError);
       failureCount++;
     }
@@ -260,6 +262,7 @@ function processGeminiImageRequest(fileId, promptText, temperature = 0) {
     };
     
     // Make the API call
+    const requestStartedAt = Date.now();
     const response = UrlFetchApp.fetch(endpoint, {
       method: 'post',
       contentType: 'application/json',
@@ -298,6 +301,7 @@ function processGeminiImageRequest(fileId, promptText, temperature = 0) {
     
     // Extract metadata for tracking
     const metadata = extractGeminiMetadata(jsonResponse);
+    metadata.responseTime = Date.now() - requestStartedAt;
     
     return {
       content: code,

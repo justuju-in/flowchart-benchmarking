@@ -51,6 +51,37 @@ test('sample size rejects out-of-range values', () => {
   assert.throws(() => context.createConfiguredBenchmarkRun('BenchmarkSetA', 'model', 'medium', 11), /between 1 and 8/);
 });
 
+test('review fields are added once without overwriting existing columns', () => {
+  const {context, tabs} = environment();
+  const sheet = tabs.BenchmarkResults;
+  sheet.rows = [['Run ID', 'Existing', 'Reviewer'], ['RUN-001', 'keep', 'Priya']];
+  sheet.getLastColumn = () => Math.max(...sheet.rows.map(row => row.length));
+  sheet.getMaxColumns = () => 26;
+  sheet.getRange = (row, col, height = 1, width = 1) => ({
+    getValues: () => [Array.from({length: width}, (_, i) => sheet.rows[row - 1][col - 1 + i] || '')],
+    setValues: values => values[0].forEach((value, i) => { sheet.rows[row - 1][col - 1 + i] = value; })
+  });
+  context.addBenchmarkReviewFields();
+  assert.deepEqual(sheet.rows[0], ['Run ID', 'Existing', 'Reviewer', 'Review Comment', 'Review Decision', 'Review Reason']);
+  assert.deepEqual(sheet.rows[1], ['RUN-001', 'keep', 'Priya']);
+  context.addBenchmarkReviewFields();
+  assert.equal(sheet.rows[0].length, 6);
+});
+
+test('dashboard totals distinguish missing cost from zero and retain unfinished items', () => {
+  const {context} = environment();
+  const runs = [['Run ID'], ['RUN-1', 'Set B', 'model', 'medium', 'RUNNING']];
+  const item = (verdict, status, tokens, ms, cost) => ['RUN-1', '', '', '', '', '', '', '', '', status, '', '', verdict, '', '', tokens, ms, '', cost];
+  const output = context.buildBenchmarkDashboardRows_(runs, [[], item('AC', 'VERDICT_READY', 12, 50, 0), item('', 'QUEUED', 0, 0, '')]);
+  assert.deepEqual(Array.from(output[1]).slice(5), [2, 1, 0, 1, 0, 12, 0, 1, 50]);
+});
+
+test('CSV quotes commas and prevents spreadsheet formulas', () => {
+  const {context} = environment();
+  const csv = context.benchmarkRowsToCsv_([['a,b', 'say "hi"', '=1+1']]);
+  assert.equal(csv, '"a,b","say ""hi""","\'=1+1"');
+});
+
 test('comparison preserves existing report and refuses different sets', () => {
   const {context, tabs} = environment();
   const result = (run, set, verdict) => [run, set, 2, 'FCP001', '', '', '', '', '', '', '', '', verdict];
@@ -152,4 +183,27 @@ test('queues a larger sample and a full set while preserving the fixed pilot', (
     assert.ok(tabs.BenchmarkResults.getMaxRows() >= before + expected);
     assert.equal(queued.at(-1)[3], 'FCP' + String(expected).padStart(3, '0'));
   }
+});
+
+test('run creation and queueing use the configured copied workbook', () => {
+  const {context, tabs} = environment();
+  const open = context.SpreadsheetApp.openById;
+  const opened = [];
+  context.PropertiesService = {getScriptProperties: () => ({getProperty: name => name === 'BENCHMARK_SPREADSHEET_ID' ? 'configured-copy' : ''})};
+  context.SpreadsheetApp.getActiveSpreadsheet = () => ({getId: () => 'another-bound-workbook'});
+  context.SpreadsheetApp.openById = id => { opened.push(id); return open(id); };
+  context.createConfiguredBenchmarkRun('BenchmarkSetA', 'model', 'medium', 1);
+  context.queueBenchmarkRun();
+  assert.deepEqual(opened, ['configured-copy', 'configured-copy']);
+  assert.equal(tabs.BenchmarkResults.rows.length, 2);
+});
+
+test('unconfigured copied workbook is used instead of the historical default', () => {
+  const {context} = environment();
+  const open = context.SpreadsheetApp.openById;
+  const opened = [];
+  context.SpreadsheetApp.getActiveSpreadsheet = () => ({getId: () => 'bound-copy'});
+  context.SpreadsheetApp.openById = id => { opened.push(id); return open(id); };
+  context.createConfiguredBenchmarkRun('BenchmarkSetA', 'model', 'medium', 1);
+  assert.deepEqual(opened, ['bound-copy']);
 });
