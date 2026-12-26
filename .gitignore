@@ -1,0 +1,8 @@
+.work/
+.merge-tests.log
+.env
+.env.*
+!.env.example
+.clasprc.json
+node_modules/
+.clasp.local.json

@@ -174,5 +174,6 @@ function getConfig() {
   // A separate admin account is optional for the copied test environment.
   config.domjudgeAdminUser = config.domjudgeAdminUser || config.domjudgeUser;
   config.domjudgeAdminPass = config.domjudgeAdminPass || config.domjudgePass;
+  if (config.evaluationProvider !== "gemini") config.IsBatchMode = false;
   return config;
 }

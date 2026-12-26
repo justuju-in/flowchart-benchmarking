@@ -127,6 +127,14 @@ function benchmarkAutomationTick(event) {
     const ss = SpreadsheetApp.openById(benchmarkAutomationSpreadsheetId_());
     const sheet = ss.getSheetByName('BenchmarkResults');
     const items = benchmarkAutomationItems_(sheet, active.runId);
+    if (items.some(item => /^(QUEUED|GENERATED|GENERATING|SUBMITTING)$/.test(item.status))) {
+      try { assertBenchmarkRunFresh_(ss, active.runId); }
+      catch(error) {
+        recordBenchmarkRuntimeIssue_(ss,active.runId,String(error.message || error));
+        finishBenchmarkAutomation_(properties,triggerId);
+        return; // Preserve legacy items and existing submission IDs.
+      }
+    }
     const interrupted = items.filter(item => /^(GENERATING|SUBMITTING)$/.test(item.status));
     for (const item of interrupted) {
       markBenchmarkAutomationError_(sheet, item,
@@ -148,22 +156,32 @@ function benchmarkAutomationTick(event) {
 
     const pending = items.filter(item => item.status === 'JUDGE_SUBMITTED');
     if (pending.length) {
-      if (!active.pollStartedAt) active.pollStartedAt = Date.now();
-      if (Date.now() - active.pollStartedAt < BENCHMARK_VERDICT_WAIT_MS) {
-        const item = pending.find(candidate => candidate.row > (active.lastPolledRow || 0)) || pending[0];
-        active.lastPolledRow = item.row;
-        properties.setProperty(BENCHMARK_AUTOMATION_PROPERTY, JSON.stringify(active));
-        try {
-          pollOneBenchmarkVerdict_(active.runId, item.row);
-        } catch (error) {
-          console.warn(String(error.message || error));
+      const item = pending.find(candidate => candidate.row > (active.lastPolledRow || 0)) || pending[0];
+      active.lastPolledRow = item.row;
+      // Per-item timestamps are stored in the result row, so pause/resume and
+      // large runs never share or reset a run-wide verdict deadline.
+      const startedColumn = ensureEvaluationMetadataColumn_(sheet, 'Poll Started At');
+      const lastColumn = ensureEvaluationMetadataColumn_(sheet, 'Last Poll At');
+      const attemptsColumn = ensureEvaluationMetadataColumn_(sheet, 'Poll Attempts');
+      const current = sheet.getDataRange().getValues()[item.row - 1];
+      const startedAt = current[startedColumn - 1] ? new Date(current[startedColumn - 1]).getTime() : Date.now();
+      if (!Number.isFinite(startedAt)) throw new Error('Invalid saved polling timestamp; review this result row.');
+      if (!current[startedColumn - 1]) sheet.getRange(item.row, startedColumn).setValue(new Date(startedAt));
+      sheet.getRange(item.row, lastColumn).setValue(new Date());
+      sheet.getRange(item.row, attemptsColumn).setValue(Number(current[attemptsColumn - 1] || 0) + 1);
+      properties.setProperty(BENCHMARK_AUTOMATION_PROPERTY, JSON.stringify(active));
+      try {
+        // Always check once before declaring timeout; an available final verdict
+        // must not be discarded merely because the scheduler was delayed.
+        pollOneBenchmarkVerdict_(active.runId, item.row);
+        const latest = sheet.getDataRange().getValues()[item.row - 1];
+        if (String(latest[9]) === 'JUDGE_SUBMITTED' && Date.now() - startedAt >= BENCHMARK_VERDICT_WAIT_MS) {
+          markBenchmarkAutomationError_(sheet, item,
+            'No verdict after this item polling window. Keep its existing submission ID and review DOMjudge.', 'VERDICT_TIMEOUT_ERROR');
         }
-        return;
-      }
-      for (const item of pending) {
-        markBenchmarkAutomationError_(sheet, item,
-          'No verdict was available within the polling window. Check the existing DOMjudge submission.', 'VERDICT_TIMEOUT_ERROR');
-      }
+      } catch (error) { console.warn(String(error.message || error)); }
+      refreshBenchmarkRunStatus_(ss, active.runId);
+      if (benchmarkAutomationItems_(sheet, active.runId).some(item => isBenchmarkAutomationPending_(item.status))) return;
     }
 
     refreshBenchmarkRunStatus_(ss, active.runId);
