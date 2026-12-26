@@ -863,7 +863,7 @@ function recordBenchmarkCompletionNotifications() {
 }
 
 /** Keeps the parent run status and finished time consistent after a verdict/error. */
-function refreshBenchmarkRunStatus_(ss, runId) {
+function refreshBenchmarkRunStatus_(ss, runId, options) {
   const runsSheet = ss.getSheetByName('BenchmarkRuns');
   const resultsSheet = ss.getSheetByName('BenchmarkResults');
   if (!runsSheet || !resultsSheet || !runId) return;
@@ -878,7 +878,7 @@ function refreshBenchmarkRunStatus_(ss, runId) {
   runsSheet.getRange(index + 1, costColumn).setValue(summary.missingCost ? '' : Number(summary.cost.toFixed(9)));
   runsSheet.getRange(index + 1, missingColumn).setValue(summary.missingCost);
   if (/^COMPLETED|^FAILED/.test(status)) {
-    if (!runs[index][6]) runsSheet.getRange(index + 1, 7).setValue(new Date());
+    if (!runs[index][6] && !(options && options.historical)) runsSheet.getRange(index + 1, 7).setValue(new Date());
     recordBenchmarkCompletionNotification_(ss, summary, status);
   }
 }
@@ -962,7 +962,11 @@ function reconcileBenchmarkRunStatuses() {
     const runs = ss.getSheetByName('BenchmarkRuns');
     if (!runs) throw new Error('BenchmarkRuns tab is missing.');
     const ids = runs.getDataRange().getValues().slice(1).map(row => String(row[0] || '').trim()).filter(Boolean);
-    ids.forEach(id => refreshBenchmarkRunStatus_(ss, id));
+    ids.forEach(id => {
+      refreshBenchmarkRunStatus_(ss, id, {historical:true});
+      const record=getBenchmarkRunRecord_(ss,id);
+      record.sheet.getRange(record.rowNumber,ensureEvaluationMetadataColumn_(record.sheet,'Status Reconciled At')).setValue(new Date());
+    });
     return ids.length + ' parent statuses reconciled from saved results. No submissions were made.';
   });
 }
