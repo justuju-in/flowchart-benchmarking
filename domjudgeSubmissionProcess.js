@@ -11,6 +11,19 @@
  * @return {boolean} - True if submission was successful.
  */
 function submitCodeToDomJudge(sheet, data, rowIndex) {
+  var request=data[0].indexOf('Evaluation Request ID');
+  if(request<0||!data[rowIndex][request])return submitCodeToDomJudgeLegacy_(sheet,data,rowIndex);
+  var existing=data[rowIndex][data[0].indexOf(getConfig().SubmissionIdColumnName)];
+  if(existing){setCellValueByColumnName(sheet,rowIndex+1,getConfig().StatusColumnName,getConfig().JudgeSubmittedStatus);return true;}
+  setCellValueByColumnName(sheet,rowIndex+1,getConfig().StatusColumnName,'SUBMITTING');SpreadsheetApp.flush();
+  try{
+    var submitted=submitCodeToDomJudgeLegacy_(sheet,data,rowIndex);
+    if(!submitted)recordEvaluationItemError_(sheet,rowIndex+1,'Judge submission could not be confirmed. Inspect the judge before retrying; this request will not be resubmitted automatically.');
+    return submitted;
+  }catch(error){recordEvaluationItemError_(sheet,rowIndex+1,String(error.message||error));return false;}
+}
+
+function submitCodeToDomJudgeLegacy_(sheet, data, rowIndex) {
   const realRow = rowIndex + 1; // 1-indexed for actual sheet operations
   
   // Extract necessary data

@@ -29,7 +29,7 @@ function processEvaluationRequest_(fileId, prompt, settings) {
       {method: 'post', contentType: 'application/json', headers: {'x-goog-api-key': key}, muteHttpExceptions: true,
        payload: JSON.stringify({contents: [{parts: [{inline_data: {mime_type: mime, data: Utilities.base64Encode(blob.getBytes())}}, {text: prompt}]}], generationConfig: generation})});
   } catch (_) { throw new Error('Gemini network request failed.'); }
-  if (response.getResponseCode() !== 200) throw new Error('Gemini HTTP ' + response.getResponseCode() + '. Check account access, credit and model parameters.');
+  if (response.getResponseCode() !== 200) throw new Error(typeof evaluationProviderHttpError_==='function'?evaluationProviderHttpError_('gemini',response.getResponseCode(),response.getContentText()):'Gemini HTTP ' + response.getResponseCode() + '. Check account access, credit and model parameters.');
   let json;
   try { json = JSON.parse(response.getContentText()); } catch (_) { throw new Error('Gemini returned invalid JSON.'); }
   const candidate = (json.candidates || [])[0];
