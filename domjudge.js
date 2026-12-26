@@ -148,12 +148,12 @@ function getDomjudgeContestForProblem_(problemId, config, catalog = new Map()) {
  * @param {string|number} problemId - The problem ID
  * @returns {string} The submission ID if successful, empty string otherwise
  */
-function submitToDomjudge(code, problemId) {
+function submitToDomjudge(code, problemId, route) {
   // Get configuration values
-  const config = getConfiguredDomjudge_();
+  const config = route ? route.config : getConfiguredDomjudge_();
   let contestId;
   try {
-    contestId = getDomjudgeContestForProblem_(problemId, config);
+    contestId = route ? route.contestId : getDomjudgeContestForProblem_(problemId, config);
   } catch (error) {
     logEvent("DomJudge contest routing error: " + error.message, getConfig().logLevelError);
     return "";
@@ -169,7 +169,7 @@ function submitToDomjudge(code, problemId) {
   const encodedZip = Utilities.base64Encode(zipBlob.getBytes());
   
   // Create submission URL
-  const url = createDomjudgeSubmissionUrl(domjudgeUrl, contestId);
+  const url = createDomjudgeSubmissionUrl(domjudgeUrl, encodeURIComponent(contestId));
   
   // Ensure problemId is properly formatted (numeric if possible)
   const parsedProblemId = !isNaN(problemId) ? Number(problemId) : String(problemId);
@@ -190,6 +190,7 @@ function submitToDomjudge(code, problemId) {
   // Create request headers and options
   const headers = createDomjudgeStudentAuthHeaders(config);
   const options = createPostRequestOptions(headers, payload);
+  if (route) options.followRedirects = false;
   
   // Make the API call using the centralized utility
   const response = makeDomjudgeRequest(url, options);

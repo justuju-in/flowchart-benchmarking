@@ -582,14 +582,29 @@ function submitOneBenchmarkItem_(targetRunId, targetRow) {
 
     const hashColumn=rows[0].indexOf('Generated Code SHA256');
     if(hashColumn<0||!item[hashColumn]||benchmarkSha256_(code)!==item[hashColumn])throw new Error('Generated code changed or its receipt is missing. Review before submitting.');
-    const domjudgeProblemId = getBenchmarkSubmissionProblemId_(ss, problemCode);
-    const submissionId = submitToDomjudge(code, domjudgeProblemId);
+    const config = getConfiguredDomjudge_();
+    const mapping = JSON.parse(receipt.get('Mapping JSON'));
+    const pair = mapping.find(entry => entry[0] === problemCode);
+    if (!pair || config.domjudgeApiUrl !== receipt.get('Judge Base URL') ||
+        String(config.domjudgeProblemIdFormat) !== String(receipt.get('Mapping Format')) ||
+        String(config.domjudgeContestIds || config.domjudgeContestId) !== String(receipt.get('Contest ID'))) {
+      throw new Error('Judge settings or problem mapping changed before submission.');
+    }
+    const problem = getDomjudgeProblemIdentifier_(problemCode, pair[1], config);
+    const contestId = getDomjudgeContestForProblem_(problem, config);
+    const column = ensureEvaluationMetadataColumn_(resultsSheet, 'Judge Submission Receipt');
+    const submissionId = submitToDomjudge(code, problem, {config, contestId});
 
     if (!submissionId) {
       throw new Error('DOMjudge submission failed; see event-log for the response.');
     }
 
     resultsSheet.getRange(rowNumber, 12).setValue(String(submissionId));
+    resultsSheet.getRange(rowNumber, column).setValue(JSON.stringify({
+      run: String(runId), file: benchmarkFileId_(item[4]), code: problemCode,
+      judge: config.domjudgeApiUrl, contest: String(contestId), problem: String(problem),
+      submission: String(submissionId)
+    }));
     resultsSheet.getRange(rowNumber, 10).setValue('JUDGE_SUBMITTED');
     resultsSheet.getRange(rowNumber, 18).setValue('');
 
@@ -630,12 +645,25 @@ function pollOneBenchmarkVerdict_(targetRunId, targetRow) {
     const rowNumber = i + 1;
     const problemCode = String(item[3]).split(' ')[0].trim();
     const submissionId = String(item[11] || '').trim();
-    if (!submissionId) {
-      throw new Error(`${problemCode} is JUDGE_SUBMITTED but has no DOMjudge submission ID.`);
+    let verdict;
+    try {
+      const saved = JSON.parse(item[rows[0].indexOf('Judge Submission Receipt')] || 'null');
+      if (!submissionId || !saved || saved.run !== String(item[0]) || saved.file !== benchmarkFileId_(item[4]) ||
+          saved.code !== problemCode || !saved.problem || saved.submission !== submissionId) {
+        throw new Error('Missing or inconsistent original judge submission receipt. Review before polling.');
+      }
+      const run = getBenchmarkRunRecord_(ss, saved.run);
+      const contests = String(run.get('Contest ID')).split(',').map(id => id.trim());
+      if (saved.judge !== run.get('Judge Base URL') || !contests.includes(saved.contest)) {
+        throw new Error('Submission does not match the original judge and contest.');
+      }
+      verdict = pollJudgement(submissionId, saved.problem, saved);
+    } catch (error) {
+      resultsSheet.getRange(rowNumber, 18).setValue('Polling stopped: ' + error.message);
+      resultsSheet.getRange(rowNumber, 10).setValue('POLL_REVIEW_ERROR');
+      refreshBenchmarkRunSafely_(ss, String(item[0]));
+      throw error;
     }
-
-    const domjudgeProblemId = getBenchmarkSubmissionProblemId_(ss, problemCode);
-    const verdict = pollJudgement(submissionId, domjudgeProblemId);
     if (!verdict) {
       return `${problemCode} (${submissionId}) is still waiting for a verdict.`;
     }
@@ -896,6 +924,11 @@ function validateBenchmarkRun(runId) {
   if (!run) throw new Error(`${targetRunId} was not found in BenchmarkRuns.`);
   const items = resultsSheet.getDataRange().getValues().slice(1).filter(row => String(row[0]).trim() === targetRunId);
   if (!items.length) throw new Error(`${targetRunId} has no queued result items. Queue the run before validation.`);
+  // Resuming only submitted items never needs a fresh generation prompt or live Meta mapping.
+  if (items.some(item => item[9] === 'JUDGE_SUBMITTED') &&
+      items.every(item => /^(JUDGE_SUBMITTED|VERDICT_READY|.*ERROR)$/.test(item[9]))) {
+    return targetRunId + ' has submitted items. Original judge receipts will be verified when polling.';
+  }
   assertBenchmarkRunFresh_(ss,targetRunId);
   const config = getConfiguredDomjudge_();
   const failures = [];
