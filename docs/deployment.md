@@ -51,4 +51,4 @@ Restoring source does not restore data, keys or trigger state. No data rollback 
 
 ## Remaining human decisions
 
-Set A policy, actual named manual reviews, final Set B selection and approved model pricing cannot be fabricated by code. Record their decisions and acceptance results separately. A mocked test pass is not a human approval or a successful live paid run.
+Actual named manual reviews, the approved existing dataset selection and approved model pricing cannot be fabricated by code. Dataset size is chosen by the team, with no fixed 200-item total or per-problem quota. Old size-policy properties are ignored; source rows and historical receipts do not need migration. Record decisions and acceptance results separately. A mocked test pass is not a human approval or a successful live paid run.

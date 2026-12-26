@@ -85,7 +85,6 @@ function buildBenchmarkRunPlan_(ss,setName,model,reasoning) {
   const source=ss.getSheetByName(setName),meta=ss.getSheetByName('Meta');
   if(!source||!meta)throw new Error('The dataset and Meta tabs are required.');
   const dataset=buildBenchmarkDataset_(setName,source.getDataRange().getValues(),meta.getDataRange().getValues());
-  if(setName==='BenchmarkSetA') validateBenchmarkSetAPolicy_(dataset,PropertiesService.getScriptProperties().getProperty('BENCHMARK_SET_A_POLICY'));
   requireBenchmarkDatasetApproval_(ss,dataset);
   const provider=benchmarkProviderForModel_(model);
   if(provider==='openai')validateOpenAIReasoning_(model,reasoning);

@@ -80,23 +80,3 @@ function prepareBenchmarkDatasetReviewUnlocked_(ss,candidates) {
   const known=new Set(review.getDataRange().getValues().slice(1).map(r=>[r[0],r[1],r[2]].join('|')));
   candidates.forEach(r=>{const key=['BenchmarkSetB',r[5],r[3]].join('|');if(!known.has(key))review.appendRow(['BenchmarkSetB',r[5],r[3],r[10],r[11],'APPROVED',r[6],r[13],r[4],r[15],r[1],r[2]]);});
 }
-
-/** Explicit policy confirmation records the decision; it never changes dataset rows. */
-function recordBenchmarkSetAPolicy(policy,approver) {
-  if(!['25x8','40x5'].includes(String(policy)))throw new Error('Choose the explicit 25x8 or 40x5 policy.');
-  if(!String(approver||'').trim())throw new Error('A named policy approver is required.');
-  const props=PropertiesService.getScriptProperties();
-  props.setProperty('BENCHMARK_SET_A_POLICY',String(policy));
-  props.setProperty('BENCHMARK_SET_A_POLICY_APPROVER',String(approver).trim());
-  props.setProperty('BENCHMARK_SET_A_POLICY_APPROVED_AT',new Date().toISOString());
-  return 'Set A policy recorded. No dataset row was changed; validate the selection and human reviews before freezing.';
-}
-
-function validateBenchmarkSetAPolicy_(dataset,policy) {
-  if(!['25x8','40x5'].includes(String(policy)))throw new Error('Set A policy has not been approved. Confirm 25x8 or 40x5 first.');
-  const [problems,perProblem]=policy.split('x').map(Number),counts=new Map();
-  dataset.items.forEach(item=>counts.set(item.code,(counts.get(item.code)||0)+1));
-  if(counts.size!==problems||Array.from(counts.values()).some(count=>count!==perProblem))throw new Error('Set A selection does not match approved '+policy+' policy.');
-  if(policy==='25x8'&&dataset.items.some(item=>Number(item.originalSourceRow)<201))throw new Error('The 25x8 policy requires source rows from 201 onward.');
-  return true;
-}

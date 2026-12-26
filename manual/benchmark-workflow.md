@@ -6,7 +6,7 @@ Follow the repository README. Verify the personal DEV Script ID and workbook bef
 
 ## 2. Agree and review the fixed datasets
 
-- Agree Set A policy: 25 problems x 8 or 40 x 5. No rows are rearranged automatically.
+- Choose any non-empty approved Set A/Set B selection. There is no required 200-item total or per-problem quota. A run snapshots and uses every item in that selection; both comparison runs must use the same snapshot. No rows are rearranged automatically. Legacy size-policy properties are ignored.
 - Use **Prepare dataset review worksheet**. A human reviews the actual flowchart logic, expected verdict, issue/reason and source evidence, then records their name, decision and date.
 - Keep the eight Vishal core cases. Import additional candidates only from an explicitly configured source list. Review them before **Add approved Set B candidates**. The long-term target remains 15–50 reviewed cases.
 - Keep `BenchmarkPilotV1` fixed during a test cycle. It uses all five to ten files. Do not regenerate or replace it between providers.
