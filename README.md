@@ -90,7 +90,7 @@ Automation advances one external operation per scheduled tick. Its polling deadl
 
 ## Pricing and reports
 
-`ModelPricing` starts with Model, Input USD per 1M, Output USD per 1M, Price verified date and Source URL. Optional governance columns are Effective Date, Approved, Version, Pricing Tier and Cached Input USD per 1M. If Approved exists, only explicitly approved rows are used. Maintain historical versions by appending rows rather than silently changing old rates.
+`ModelPricing` starts with Model, Input USD per 1M, Output USD per 1M, Price verified date and Source URL. Optional governance columns are Effective Date, Expiry Date, Min Input Tokens, Max Input Tokens, Approved, Version, Pricing Tier and Cached Input USD per 1M. Use Sheet dates or YYYY-MM-DD in the workbook timezone. Both date and input-token limits are inclusive. Blank expiry and token limits leave that side open. The latest applicable effective date wins. Tied rates or no match leave cost unknown. If Approved exists, only explicitly approved rows are used. Maintain historical versions by appending rows rather than silently changing old rates.
 
 OpenAI output usage includes reasoning tokens; they are billed once. Missing rate/usage is unknown, never a claimed zero. Each generated item saves its pricing snapshot. Run totals stay unknown when any item cost is missing; dashboards show known cost and missing-item counts separately. These are estimates, not provider invoices.
 
