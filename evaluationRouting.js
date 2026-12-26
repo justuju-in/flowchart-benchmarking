@@ -42,9 +42,10 @@ function ensureEvaluationHeaders_(source, sheet) {
     sheet.appendRow(headers);
   }
   var actual = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-  var first = ['Timestamp', 'Email Address', 'Problem Number', 'Upload your Flowchart', 'Status'];
+  var first = ['Timestamp', 'Email Address', 'Problem Number', 'Upload your Flowchart'];
   var required = ['Code File URL', 'Model Used', 'Submission ID', 'Submission Status', 'Verdict'];
   if (!first.every(function(name, i) { return actual[i] === name; }) ||
+      !(actual[4] === 'Status' || (actual[4] === 'Choose Model' && actual[5] === 'Status')) ||
       !required.every(function(name) { return actual.indexOf(name) >= 0; })) {
     throw new Error('Destination tab has incompatible evaluation headers. Existing data was not changed.');
   }

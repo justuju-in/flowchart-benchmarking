@@ -112,7 +112,7 @@ Local mocked tests verify payloads, state transitions, receipts, cost and report
 
 ## Choose a model for one Form submission
 
-The existing Google Form is unchanged. New evaluation entries wait at `AWAITING_MODEL`. In the evaluation destination tab, choose one value in **Choose Model**. The installed edit handler generates code with that exact provider/model, saves it, submits it to DOMjudge and starts verdict polling. Do not copy rows, fill provider fields or type `NEW`. The menu **Flowchart Evaluation → Choose model for selected flowchart** focuses the dropdown on an existing row.
+The existing Google Form is unchanged. New evaluation entries wait at `AWAITING_MODEL`. In the evaluation destination tab, choose one value in **Choose Model** in column E, immediately after **Upload your Flowchart**. **Status** follows in column F. Existing result values move with their columns. The installed edit handler generates code with that exact provider/model, saves it, submits it to DOMjudge and starts verdict polling. Do not copy rows, fill provider fields or type `NEW`. The menu **Flowchart Evaluation → Choose model for selected flowchart** focuses the dropdown on an existing row.
 
 Choices come from configured Gemini/OpenAI model IDs, including `BENCHMARK_MODEL_OPTIONS` when supplied, and only providers with a saved API key appear. A saved key does not prove access or account credit. API errors appear in **Error Message**, with no silent provider fallback. Keys never appear in choices.
 

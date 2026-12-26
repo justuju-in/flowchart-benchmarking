@@ -6,7 +6,7 @@ function env(){
  const headers=['Timestamp','Email Address','Problem Number','Upload your Flowchart','Status','Code File URL','Model Used','Submission ID','Submission Status','Verdict'];
  const original=['time','member@example.org','FCP002','https://drive.google.com/open?id='+'a'.repeat(25),'VERDICT_READY','old-code','gemini-test','old-sub','SUBMITTED','AC'];
  const rows=[headers.slice(),original.slice()];
- const sheet={getName:()=> 'Results',getParent:()=>book,getSheetId:()=>1,getLastRow:()=>rows.length,getLastColumn:()=>rows[0].length,getMaxColumns:()=>100,getMaxRows:()=>1000,appendRow:r=>rows.push(Array.from(r)),getDataRange(){return this.getRange(1,1,rows.length,rows[0].length);},
+ const sheet={moveColumns(range,destination){const old=range.getColumn()-1;rows.forEach(row=>{const cell=row.splice(old,1)[0]??'';row.splice(destination-1,0,cell);});},getName:()=> 'Results',getParent:()=>book,getSheetId:()=>1,getLastRow:()=>rows.length,getLastColumn:()=>rows[0].length,getMaxColumns:()=>100,getMaxRows:()=>1000,appendRow:r=>rows.push(Array.from(r)),getDataRange(){return this.getRange(1,1,rows.length,rows[0].length);},
  getRange(r,c,h=1,w=1){const range={getRow:()=>r,getColumn:()=>c,getNumRows:()=>h,getNumColumns:()=>w,getSheet:()=>sheet,getValues:()=>Array.from({length:h},(_,i)=>Array.from({length:w},(_,j)=>rows[r-1+i]?.[c-1+j]??'')),getDisplayValues(){return this.getValues();},setValue(v){rows[r-1]||=[];rows[r-1][c-1]=v;return this;},setValues(values){values.forEach((row,i)=>{rows[r-1+i]||=[];row.forEach((v,j)=>rows[r-1+i][c-1+j]=v);});return this;},setNote(v){notices.push(v);return this;},setDataValidation(rule){range.rule=rule;sheet.lastRule=rule;return this;},clearDataValidations(){sheet.lastRule=null;return this;}};return range;}};
  const context=vm.createContext({console,Date,EVALUATION_CONTEXT_:null,getConfig:()=>cfg,PropertiesService:{getScriptProperties:()=>({getProperties:()=>props,getProperty:k=>props[k],setProperty:(k,v)=>{props[k]=v;}})},
  SpreadsheetApp:{getActiveSpreadsheet:()=>book,openById:id=>{assert.equal(id,'source');return book;},flush(){},newDataValidation:()=>({requireValueInList(values){this.values=values;return this;},setAllowInvalid(v){this.allowInvalid=v;return this;},build(){return this;}})},
@@ -14,7 +14,7 @@ function env(){
  LockService:{getScriptLock:()=>({tryLock:()=> !context.busy,releaseLock(){}})},getEvaluationRoutes_:()=>[],parseEvaluationDestinationUrl_:()=>({spreadsheetId:'source'}),
  isCopiedFormSubmission_:()=>true,getCopiedFormSubmissionKeys_:()=>({}),getColumnIndexByName:(s,n)=>rows[0].indexOf(n)+1});
  for(const f of ['evaluationProvider.js','evaluationErrors.js','evaluationModelSelection.js','formSubmissionProcess.js'])vm.runInContext(fs.readFileSync(f,'utf8'),context,{filename:f});
- context.recordEvaluationItemError_=(s,n,message)=>{s.getRange(n,5).setValue('ERROR');s.getRange(n,context.ensureEvaluationMetadataColumn_(s,'Error Message')).setValue(context.sanitizeEvaluationError_(message));};
+ context.recordEvaluationItemError_=(s,n,message)=>{s.getRange(n,context.ensureEvaluationMetadataColumn_(s,'Status')).setValue('ERROR');s.getRange(n,context.ensureEvaluationMetadataColumn_(s,'Error Message')).setValue(context.sanitizeEvaluationError_(message));};
  const col=n=>rows[0].indexOf(n),read=(r,n)=>rows[r-1][col(n)],write=(r,n,v)=>sheet.getRange(r,context.ensureEvaluationMetadataColumn_(sheet,n)).setValue(v);
  return {ctx:context,cfg,props,book,sheet,rows,triggers,notices,col,read,write,original};
 }
@@ -32,7 +32,7 @@ test('invalid model configuration cannot expose a key as a choice',()=>{
 });
 test('a normal Form row waits for a model without generating or changing shared defaults',()=>{
  const {ctx,book,sheet,rows,read,cfg}=env();ctx.appendEvaluationFormRow_(book,sheet,{timestamp:'new-time',email:'member@example.org',problemCode:'FCP002',flowchartUrl:'photo'});
- assert.equal(read(3,'Status'),'AWAITING_MODEL');assert.equal(read(3,'Requested Provider'),'');assert.equal(read(3,'Code File URL'),'');assert.equal(cfg.evaluationProvider,'gemini');assert.equal(rows[1][5],'old-code');assert.equal(sheet.lastRule.allowInvalid,false);
+ assert.equal(read(3,'Status'),'AWAITING_MODEL');assert.equal(read(3,'Requested Provider'),'');assert.equal(read(3,'Code File URL'),'');assert.equal(cfg.evaluationProvider,'gemini');assert.equal(read(2,'Code File URL'),'old-code');assert.equal(sheet.lastRule.allowInvalid,false);
 });
 test('no-key Form entry has a visible error instead of waiting indefinitely',()=>{
  const {ctx,props,book,sheet,read}=env();delete props.GEMINI_API_KEY;delete props.OPENAI_API_KEY;
@@ -47,7 +47,7 @@ test('selecting a model fills the pending row automatically and pins the exact p
 });
 test('another model on a finished row creates a separate result and preserves every old result value',()=>{
  const {ctx,book,sheet,rows,read,original}=env();const job=ctx.queueEvaluationModelChoice_(book,sheet,2,'OpenAI | gpt-4.1');
- assert.equal(job.row,3);assert.deepEqual(rows[1].slice(0,10),original);assert.equal(read(3,'Code File URL'),'');assert.equal(read(3,'Submission ID'),'');assert.equal(read(3,'Verdict'),'');assert.equal(read(3,'Baseline Submission ID'),'old-sub');assert.equal(read(3,'Baseline Code URL'),'old-code');assert.equal(rows[2][3],original[3]);
+ assert.equal(job.row,3);assert.deepEqual(rows[1].filter((_,i)=>i!==4).slice(0,10),original);assert.equal(read(3,'Code File URL'),'');assert.equal(read(3,'Submission ID'),'');assert.equal(read(3,'Verdict'),'');assert.equal(read(3,'Baseline Submission ID'),'old-sub');assert.equal(read(3,'Baseline Code URL'),'old-code');assert.equal(rows[2][3],original[3]);
  assert.equal(ctx.queueEvaluationModelChoice_(book,sheet,2,'OpenAI | gpt-4.1'),null);assert.equal(rows.length,3);
 });
 test('unavailable selections and unrelated Form inputs are rejected before any generation',()=>{
@@ -97,4 +97,9 @@ test('explicitly clearing a failed choice enables a separate retry without repla
 });
 test('selected request with a saved judge ID never posts another submission',()=>{
  const {ctx,sheet,write,read,rows}=env();vm.runInContext(fs.readFileSync('domjudgeSubmissionProcess.js','utf8'),ctx);ctx.cfg=undefined;ctx.getConfig().SubmissionIdColumnName='Submission ID';ctx.getConfig().JudgeSubmittedStatus='JUDGE_SUBMITTED';write(2,'Evaluation Request ID','existing-request');ctx.setCellValueByColumnName=(s,r,n,v)=>write(r,n,v);let posts=0;ctx.submitCodeToDomJudgeLegacy_=()=>{posts++;return true;};assert.equal(ctx.submitCodeToDomJudge(sheet,rows,1),true);assert.equal(posts,0);assert.equal(read(2,'Submission ID'),'old-sub');
+});
+
+test('Choose Model is column E and shifting preserves historical fields and new row status',()=>{
+ const {ctx,book,sheet,read,col,rows}=env();ctx.ensureEvaluationModelSelectionColumns_(sheet);assert.equal(col('Choose Model'),4);assert.equal(col('Status'),5);assert.equal(read(2,'Code File URL'),'old-code');assert.equal(read(2,'Submission ID'),'old-sub');assert.equal(read(2,'Verdict'),'AC');
+ ctx.ensureEvaluationModelSelectionColumns_(sheet);assert.equal(col('Choose Model'),4);ctx.appendEvaluationFormRow_(book,sheet,{timestamp:'next',email:'member@example.org',problemCode:'FCP002',flowchartUrl:'photo'});assert.equal(read(3,'Choose Model'),'');assert.equal(read(3,'Status'),'AWAITING_MODEL');assert.equal(rows[2][3],'photo');
 });

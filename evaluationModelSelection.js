@@ -38,6 +38,13 @@ function resolveEvaluationModelChoice_(choice) {
 function ensureEvaluationModelSelectionColumns_(sheet) {
   var columns={};
   ['Choose Model','Error Message','Evaluation Request ID','Evaluation Started At','Evaluation Finished At','Last Model Choice','Requested Provider','Requested Model','Requested Reasoning','Baseline Model','Baseline Submission ID','Baseline Verdict','Baseline Code URL'].forEach(function(name){columns[name]=ensureEvaluationMetadataColumn_(sheet,name);});
+  if(columns['Choose Model']!==5){
+    var headers=sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0];
+    if(!['Timestamp','Email Address','Problem Number','Upload your Flowchart'].every(function(name,i){return headers[i]===name;}))throw new Error('Cannot position the model dropdown: evaluation input headers do not match.');
+    sheet.moveColumns(sheet.getRange(1,columns['Choose Model'],1,1),5);
+    headers=sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0];
+    Object.keys(columns).forEach(function(name){columns[name]=headers.indexOf(name)+1;});
+  }
   return columns;
 }
 
@@ -54,11 +61,11 @@ function setEvaluationModelDropdown_(sheet,firstRow,rowCount) {
 
 /** Append a complete awaiting-choice row, rather than starting the default provider. */
 function appendEvaluationFormRow_(source,sheet,item) {
-  var columns=ensureEvaluationModelSelectionColumns_(sheet),row=createMasterSheetRow(item);
-  while(row.length<sheet.getLastColumn())row.push('');
-  row[4]=EVALUATION_MODEL_WAITING_;
+  var columns=ensureEvaluationModelSelectionColumns_(sheet),headers=sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0],row=Array(headers.length).fill('');
+  [item.timestamp,item.email,item.problemCode,item.flowchartUrl].forEach(function(value,i){row[i]=value;});
+  row[headers.indexOf('Status')]=EVALUATION_MODEL_WAITING_;
   var options=getAvailableEvaluationModels_();
-  if(!options.length){row[4]='ERROR';row[columns['Error Message']-1]='No configured Gemini or OpenAI API key is available. Contact the project administrator.';}
+  if(!options.length){row[headers.indexOf('Status')]='ERROR';row[columns['Error Message']-1]='No configured Gemini or OpenAI API key is available. Contact the project administrator.';}
   sheet.appendRow(row);
   setEvaluationModelDropdown_(sheet,sheet.getLastRow(),1);
   return sheet.getLastRow();
