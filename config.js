@@ -144,6 +144,14 @@ function getConfig() {
     }
   });
 
+  const evaluationModel = String(properties.FORM_EVALUATION_GEMINI_MODEL || "").trim();
+  if (evaluationModel) {
+    config.geminiModel = evaluationModel;
+    // The copied-form timer processes and judges individual requests in one pass.
+    // Batch jobs require a separate results poller.
+    config.IsBatchMode = false;
+  }
+
   config.domjudgeApiUrl = String(config.domjudgeApiUrl || "").replace(/\/+$/, "");
   // One shared model setting applies to common and registered result destinations.
   if (properties.GEMINI_MODEL) config.geminiModel = properties.GEMINI_MODEL;

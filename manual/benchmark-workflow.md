@@ -39,3 +39,11 @@ On the TEST spreadsheet, create a Set A run for 20 items and queue it. Verify 20
 5. To pause, select **Stop automatic processing**. Start the same Run ID to resume the remaining items. An interrupted generation or submission is marked **AUTOMATION_REVIEW_ERROR**. Inspect the Drive or DOMjudge record before taking manual action. For **VERDICT_TIMEOUT_ERROR**, use the existing submission ID to check DOMjudge.
 
 For the first live check after deployment, queue one item from Set A. Confirm the code link, submission ID, and verdict appear for that same result row before trying a larger run. The automatic path is also covered by local tests with simulated Sheets, triggers, and processing functions.
+
+## Use Gemini 3.8 Flash for TEST Form uploads
+
+After installing this branch in the TEST spreadsheet's bound Apps Script project, open **Project Settings → Script properties** and add `FORM_EVALUATION_GEMINI_MODEL` with value `gemini-3.8-flash`. The setting applies to the Form evaluator in that Apps Script project, including all submitters. Projects without the setting retain the existing default. The copied-form pipeline uses individual generation when the setting is present so the same scheduled pipeline can submit the generated code and check verdicts without a separate Gemini batch poller.
+
+1. In the TEST Form, submit one flowchart. To compare against an older result, use the same problem and image.
+2. In **EvaluationSubmissions**, locate the new response by upload time and image. Verify **Model Used** is `gemini-3.8-flash`, then check **Code File URL**, **Submission ID**, and **Verdict**. **Model Version** records the version returned by Gemini when it is available.
+3. Open the submitter’s filtered results tab, if one is configured, to see the same status and verdict. Older completed rows retain their recorded model and verdict.
