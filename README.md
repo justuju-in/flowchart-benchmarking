@@ -82,6 +82,8 @@ Keys and provider choice are separate. Adding a key does not deploy code or chan
 
 Read [the workflow guide](manual/benchmark-workflow.md). Use **Benchmark Runner → Start benchmark run**, choose a fixed dataset and provider/model, create the run, queue it and validate it. Then process it automatically or use Generate → Submit → Poll for the same Run ID.
 
+For the current implementation boundaries and remaining work, read the [team handover](docs/benchmark-team-handover.md). The [team acceptance checklist](manual/team-acceptance-testing.md) records each action, expected result and required evidence; it is not a completed live-test report.
+
 The OpenAI adapter uses image input for image files and file input for PDFs. An incomplete/refused response is never submitted as code. A non-reasoning model such as the existing GPT-4.1 configuration cannot use Low/Medium/High; use `default` or select a verified reasoning-capable model. No model is silently substituted.
 
 Automation advances one external operation per scheduled tick. Its polling deadline belongs to each item and survives pause/resume. The previous run-wide two-hour cutoff is removed. Runtime can therefore be much longer than a small pilot: do not assume a 200-item run will finish in one or two hours under the conservative one-operation-per-minute schedule.
