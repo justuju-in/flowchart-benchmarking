@@ -45,6 +45,12 @@ var CONFIG = {
   logEventSheet: "event-log",
   metaSheet: "Meta",
   geminiApiKeyProperty: "GEMINI_API_KEY", // Fixed to match your script property name
+  // Select with Script Property EVALUATION_PROVIDER: "gemini" (default) or
+  // "openai". Provider secrets must remain in Script Properties, never source.
+  evaluationProvider: "gemini",
+  openaiApiKeyProperty: "OPENAI_API_KEY",
+  openaiModel: "gpt-4.1",
+  openaiEndpoint: "https://api.openai.com/v1/responses",
   // DOMjudge connection details are deliberately read from Script Properties.
   // Never put test or production credentials in this repository.
   domjudgeApiUrl: "",
@@ -120,6 +126,8 @@ function getConfig() {
   var config = Object.assign({}, CONFIG);
   var properties = PropertiesService.getScriptProperties().getProperties();
   var propertyMap = {
+    EVALUATION_PROVIDER: "evaluationProvider",
+    OPENAI_MODEL: "openaiModel",
     DOMJUDGE_BASE_URL: "domjudgeApiUrl",
     DOMJUDGE_CONTEST_ID: "domjudgeContestId",
     DOMJUDGE_CONTEST_IDS: "domjudgeContestIds",
@@ -143,6 +151,11 @@ function getConfig() {
       config[propertyMap[propertyName]] = properties[propertyName];
     }
   });
+
+  config.evaluationProvider = String(config.evaluationProvider || "gemini").trim().toLowerCase();
+  if (["gemini", "openai"].indexOf(config.evaluationProvider) < 0) {
+    throw new Error("EVALUATION_PROVIDER must be either 'gemini' or 'openai'.");
+  }
 
   const evaluationModel = String(properties.FORM_EVALUATION_GEMINI_MODEL || "").trim();
   if (evaluationModel) {

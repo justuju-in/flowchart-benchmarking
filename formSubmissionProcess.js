@@ -85,8 +85,10 @@ function installCopiedFormPipelineTrigger() {
   if (!spreadsheet) {
     throw new Error("Open the copied test spreadsheet before installing the pipeline trigger.");
   }
-  if (!getGeminiApiKey()) {
-    throw new Error("Set GEMINI_API_KEY in copied-test Script Properties first.");
+  var cfg = getConfig();
+  var apiKey = cfg.evaluationProvider === "openai" ? getOpenAIApiKey() : getGeminiApiKey();
+  if (!apiKey) {
+    throw new Error("Set " + (cfg.evaluationProvider === "openai" ? "OPENAI_API_KEY" : "GEMINI_API_KEY") + " in copied-test Script Properties first.");
   }
   getConfiguredDomjudge_();
 

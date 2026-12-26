@@ -29,7 +29,9 @@ function processGemini() {
   }
   
   // Decide whether to use batch mode
-  if (cfg.IsBatchMode && eligibleRows.length >= cfg.geminiBatchThreshold) {
+  // The existing batch pipeline is Gemini-specific. OpenAI processing remains
+  // individual so that every row is evaluated and recorded in the same pass.
+  if (cfg.evaluationProvider === "gemini" && cfg.IsBatchMode && eligibleRows.length >= cfg.geminiBatchThreshold) {
     // Use batch processing
     logEvent(`Using batch mode for ${eligibleRows.length} rows`, cfg.logLevelDebug);
     return enqueueBatch(cfg.maxRowCount); 
@@ -220,6 +222,9 @@ function processFlowchartWithGemini(sheet, data, rowIndex) {
  * @return {Object|null} - Response object with content and metadata or null on error
  */
 function processGeminiImageRequest(fileId, promptText, temperature = 0) {
+  if (getConfig().evaluationProvider === "openai") {
+    return processOpenAIImageRequest(fileId, promptText, temperature);
+  }
   try {
     const apiKey = getGeminiApiKey();
     if (!apiKey) {
@@ -410,6 +415,30 @@ function extractGeminiMetadata(response) {
   }
   
   return metadata;
+}
+
+/** Write provider-neutral generation metadata into the evaluation row. */
+function saveGeminiMetadata(sheet, row, codeFileUrl, timestamp, metadata) {
+  const cfg = getConfig();
+  const model = cfg.evaluationProvider === "openai" ? cfg.openaiModel : cfg.geminiModel;
+  updateSheetMetadata(sheet, row, {
+    [cfg.CodeFileUrlColumnName]: codeFileUrl,
+    [cfg.ModelUsedColumnName]: model,
+    [cfg.PromptVersionColumnName]: cfg.promptVersion,
+    [cfg.GenerationTimestampColumnName]: timestamp,
+    [cfg.InputTokensColumnName]: metadata.inputTokens || 0,
+    [cfg.OutputTokensColumnName]: metadata.outputTokens || 0,
+    [cfg.TotalTokensColumnName]: metadata.totalTokens || 0,
+    [cfg.ResponseTimeColumnName]: metadata.responseTime || "",
+    [cfg.SafetyRatingsColumnName]: metadata.safetyRatings || "[]",
+    [cfg.FinishReasonColumnName]: metadata.finishReason || cfg.defaultFinishReason,
+    [cfg.CitationMetadataColumnName]: metadata.citationMetadata || "{}",
+    [cfg.ModelVersionColumnName]: metadata.modelVersion || model,
+    [cfg.ResponseIdColumnName]: metadata.responseId || "",
+    [cfg.ThoughtsTokenCountColumnName]: metadata.thoughtsTokenCount || 0,
+    [cfg.TextTokenCountColumnName]: metadata.textTokenCount || 0,
+    [cfg.ImageTokenCountColumnName]: metadata.imageTokenCount || 0
+  });
 }
 
 /**
