@@ -2,13 +2,31 @@
 function buildBenchmarkComparison_(runA, runB, resultValues) {
   const completed = status => ['COMPLETE','COMPLETED','COMPLETED_WITH_ERRORS'].includes(String(status).toUpperCase());
   if (!completed(runA.status) || !completed(runB.status)) throw new Error('Both runs must be completed before comparison.');
-  for (const key of ['setId','datasetHash','promptVersion','promptHash','contestId','mappingVersion']) {
-    if (!runA[key] || !runB[key]) throw new Error('Legacy/incomplete run receipt: missing ' + key + '.');
+  for (const key of ['setId','datasetHash','promptVersion','promptHash','contestId','mappingVersion','judgeBaseUrl','mappingFormat']) {
+    if (!String(runA[key] ?? '').trim() || !String(runB[key] ?? '').trim()) throw new Error('Legacy/incomplete run receipt: missing ' + key + '.');
     if (String(runA[key]) !== String(runB[key])) throw new Error('Runs differ in ' + key + '; comparison was stopped.');
   }
   const headers = resultValues[0] || [];
   const fileColumn=headers.indexOf('Flowchart File ID');
   if(fileColumn<0)throw new Error('Results need immutable Flowchart File ID receipts.');
+  const receiptColumn = headers.indexOf('Judge Submission Receipt');
+  function originalRoute(run, row) {
+    const contests = String(run.contestId).split(',').map(value => value.trim()).filter(Boolean);
+    const raw = row[receiptColumn];
+    if (!raw) {
+      // Older receipts identify an exact contest only for a single-contest run.
+      if (contests.length !== 1) throw new Error('Missing original contest for a multi-contest result.');
+      return {contest:contests[0]};
+    }
+    let route;
+    try { route = JSON.parse(raw); } catch (_) { throw new Error('Invalid judge submission receipt.'); }
+    if (!route || route.run !== run.id || route.judge !== run.judgeBaseUrl ||
+        !contests.includes(route.contest) || !route.problem || route.file !== row[fileColumn] ||
+        route.code !== benchmarkRunProblemCode_(row[3]) || route.submission !== String(row[11])) {
+      throw new Error('Judge submission receipt differs from the saved run or item.');
+    }
+    return route;
+  }
   const maps = new Map([[runA.id,new Map()],[runB.id,new Map()]]);
   for(const row of resultValues.slice(1)){
     const target=maps.get(String(row[0]));if(!target)continue;
@@ -34,10 +52,16 @@ function buildBenchmarkComparison_(runA, runB, resultValues) {
     if(!a||!b){category='NOT_RUN';reason='Item missing from '+(!a?runA.id:runB.id);}
     else if(a[9]!=='VERDICT_READY'||b[9]!=='VERDICT_READY'||!finalVerdicts.has(va)||!finalVerdicts.has(vb)){
       category='NOT_COMPARABLE';reason='Run A: '+a[9]+' '+String(a[17]||'')+'; Run B: '+b[9]+' '+String(b[17]||'');
-    } else if(va===vb)category='SAME_VERDICT';
-    else if(va==='AC'&&vb==='WA')category='AC→WA';
-    else if(va==='WA'&&vb==='AC')category='WA→AC';
-    else category='OTHER_CHANGED';
+    } else {
+      const left = originalRoute(runA, a), right = originalRoute(runB, b);
+      if (left.contest !== right.contest || (left.problem && right.problem && left.problem !== right.problem)) {
+        throw new Error('Results differ in original contest or problem for ' + key + '.');
+      }
+      if(va===vb)category='SAME_VERDICT';
+      else if(va==='AC'&&vb==='WA')category='AC→WA';
+      else if(va==='WA'&&vb==='AC')category='WA→AC';
+      else category='OTHER_CHANGED';
+    }
     totals[category]++;
     const expected=(runA.expectedItems||{})[key]||(runB.expectedItems||{})[key];
     const item=a||b||{3:expected.code,4:expected.url};
@@ -51,6 +75,7 @@ function buildBenchmarkComparison_(runA, runB, resultValues) {
 
 function benchmarkComparisonRun_(record) {
   return {id:String(record.row[0]),status:record.row[4],model:record.row[2],reasoning:record.row[3],
+    judgeBaseUrl:record.get('Judge Base URL'),mappingFormat:record.get('Mapping Format'),
     provider:record.get('Provider'),setId:record.get('Set ID'),datasetHash:record.get('Dataset Hash'),
     promptVersion:record.get('Prompt Version'),promptHash:record.get('Prompt SHA256'),contestId:record.get('Contest ID'),mappingVersion:record.get('Mapping Version')};
 }
