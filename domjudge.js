@@ -107,40 +107,37 @@ function getDomjudgeProblemIdentifier_(problemCode, internalId, config) {
  * Finds the configured contest that contains a DOMjudge problem ID.
  * This avoids a fragile manual FCP-to-category mapping in the copied system.
  */
-function getDomjudgeContestForProblem_(problemId, config) {
-  var contestIds = getDomjudgeContestIds_(config);
-  if (contestIds.length === 1) return contestIds[0];
+function getDomjudgeContestForProblem_(problemId, config, catalog = new Map()) {
+  const contests = getDomjudgeContestIds_(config);
+  const problem = String(problemId ?? '').trim();
+  if (!problem || !contests.length) throw new Error('Cannot verify DOMjudge problem without an ID and contest.');
 
-  var cache = CacheService.getScriptCache();
-  var cacheKey = "domjudge-contest:" + contestIds.join(",") + ":" + String(problemId);
-  var cachedContestId = cache.get(cacheKey);
-  if (cachedContestId) return cachedContestId;
-
-  var headers = createDomjudgeAdminAuthHeaders(config);
-  var options = createGetRequestOptions(headers);
-  var matches = [];
-
-  contestIds.forEach(function(contestId) {
-    var url = config.domjudgeApiUrl + "/contests/" + encodeURIComponent(contestId) + "/problems";
-    var response = makeDomjudgeRequest(url, options);
-    if (!response.success) {
-      throw new Error("Could not read problems for contest " + contestId + ": HTTP " + response.code);
+  // Only share the catalog within one validation pass. Never reuse a previous
+  // execution's answer after a judge change, access failure or problem removal.
+  const matches = contests.filter(contest => {
+    const url = config.domjudgeApiUrl + '/contests/' + encodeURIComponent(contest) + '/problems';
+    if (!catalog.has(url)) {
+      let response;
+      try {
+        const options = createGetRequestOptions(createDomjudgeAdminAuthHeaders(config));
+        options.followRedirects = false;
+        response = makeDomjudgeRequest(url, options);
+      } catch (_) {
+        throw new Error('Could not verify problems for contest ' + contest + ' (request failed).');
+      }
+      if (!response || !response.success) {
+        throw new Error('Could not verify problems for contest ' + contest + ' (HTTP ' + (response?.code || 'unknown') + ').');
+      }
+      if (!Array.isArray(response.json) || response.json.some(p =>
+        !p || !['string','number'].includes(typeof p.id) || !String(p.id).trim())) {
+        throw new Error('Could not verify problems for contest ' + contest + ' (invalid response).');
+      }
+      catalog.set(url, new Set(response.json.map(p => String(p.id))));
     }
-
-    var problems = Array.isArray(response.json) ? response.json : [];
-    var found = problems.some(function(problem) {
-      return String(problem.id) === String(problemId);
-    });
-    if (found) matches.push(contestId);
+    return catalog.get(url).has(problem);
   });
-
-  if (matches.length !== 1) {
-    throw new Error(matches.length
-      ? "Problem " + problemId + " exists in multiple configured contests: " + matches.join(", ")
-      : "Problem " + problemId + " is not present in configured contests: " + contestIds.join(", "));
-  }
-
-  cache.put(cacheKey, matches[0], 21600);
+  if (!matches.length) throw new Error('Problem ' + problem + ' is not present in configured contests: ' + contests.join(', '));
+  if (matches.length > 1) throw new Error('Problem ' + problem + ' exists in multiple configured contests: ' + matches.join(', '));
   return matches[0];
 }
 

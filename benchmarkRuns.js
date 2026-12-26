@@ -900,6 +900,7 @@ function validateBenchmarkRun(runId) {
   const config = getConfiguredDomjudge_();
   const failures = [];
   const seenFiles = new Set();
+  const catalog = new Map();
   items.forEach(item => {
     const problemCode = String(item[3] || '').split(' ')[0].trim();
     try {
@@ -911,7 +912,7 @@ function validateBenchmarkRun(runId) {
       if(!['application/pdf','image/png','image/jpeg','image/webp','image/gif'].includes(file.getMimeType()))throw new Error('Unsupported input format.');
       if(file.getSize()<=0||file.getSize()>20*1024*1024)throw new Error('Flowchart must be non-empty and below 20 MB.');
       const problemId = getBenchmarkSubmissionProblemId_(ss, problemCode);
-      getDomjudgeContestForProblem_(problemId, config);
+      getDomjudgeContestForProblem_(problemId, config, catalog);
     } catch (error) {
       failures.push(`${problemCode || 'blank problem'}: ${String(error.message || error)}`);
     }
