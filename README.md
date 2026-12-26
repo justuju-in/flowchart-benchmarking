@@ -109,3 +109,13 @@ Read [deployment verification](docs/deployment.md). Do not use raw `clasp push` 
 ## Verification boundary
 
 Local mocked tests verify payloads, state transitions, receipts, cost and report logic. They do not prove API credit, current model availability, judge access, file contents or human dataset correctness. Complete the same fixed pilot on Gemini and OpenAI, compare the runs, then obtain approval before a full Set A run.
+
+## Choose a model for one Form submission
+
+The existing Google Form is unchanged. New evaluation entries wait at `AWAITING_MODEL`. In the evaluation destination tab, choose one value in **Choose Model**. The installed edit handler generates code with that exact provider/model, saves it, submits it to DOMjudge and starts verdict polling. Do not copy rows, fill provider fields or type `NEW`. The menu **Flowchart Evaluation → Choose model for selected flowchart** focuses the dropdown on an existing row.
+
+Choices come from configured Gemini/OpenAI model IDs, including `BENCHMARK_MODEL_OPTIONS` when supplied, and only providers with a saved API key appear. A saved key does not prove access or account credit. API errors appear in **Error Message**, with no silent provider fallback. Keys never appear in choices.
+
+Selecting another model on a finished row creates a separate result and retains the original code, submission ID and verdict. Duplicate edit delivery does not submit twice. After an error has been investigated and corrected, clear that failed row's model choice and select the model again to request a separate retry. Inspect any uncertain judge submission before retrying it.
+
+The existing authorized Form/pipeline execution installs the edit trigger and refreshes dropdowns automatically. A busy edit is retained for the periodic pipeline. Interrupted generation/submission becomes an explicit error instead of blindly repeating a potentially billed request. New code must be source-synced first; an ordinary Form submission then validates the actual installed flow. Deployment and mocked automated tests alone do not prove a live provider request succeeded.

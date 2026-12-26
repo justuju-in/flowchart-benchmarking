@@ -90,10 +90,14 @@ function recordEvaluationRoutingError_(range, error) {
 /** Record processing failures on the affected result row, without replacing
  * generated code, submission IDs, or previous verdicts. */
 function recordEvaluationItemError_(sheet, row, message) {
-  var safeMessage = String(message).replace(/([?&]key=)[^&\s]+/gi, '$1[redacted]');
+  var safeMessage = typeof sanitizeEvaluationError_==='function'?sanitizeEvaluationError_(message):String(message).replace(/([?&]key=)[^&\s]+/gi, '$1[redacted]');
   try {
     var statusColumn = getColumnIndexByName(sheet, getConfig().StatusColumnName);
     sheet.getRange(row, statusColumn).setValue('ERROR').setNote(safeMessage);
+    if(typeof ensureEvaluationMetadataColumn_==='function'){
+      sheet.getRange(row,ensureEvaluationMetadataColumn_(sheet,'Error Message')).setValue(safeMessage);
+      sheet.getRange(row,ensureEvaluationMetadataColumn_(sheet,'Evaluation Finished At')).setValue(new Date());
+    }
   } catch (error) { console.error('Could not write processing error: ' + safeMessage); }
 }
 
@@ -152,9 +156,12 @@ function reconcileEvaluationFormResponses_(source, destinations) {
       if (!key) throw new Error('Missing email, FCP code, or flowchart upload.');
       if (!known[key]) {
         var target = resolveEvaluationDestination_(source, item.email);
-        var result = createMasterSheetRow(item);
-        while (result.length < target.getLastColumn()) result.push('');
-        target.appendRow(result);
+        if(typeof appendEvaluationFormRow_==='function')appendEvaluationFormRow_(source,target,item);
+        else{
+          var result = createMasterSheetRow(item);
+          while (result.length < target.getLastColumn()) result.push('');
+          target.appendRow(result);
+        }
         SpreadsheetApp.flush();
         known[key] = true;
         recovered++;
@@ -177,6 +184,7 @@ function runEvaluationPipeline() {
   var errors = [];
   try {
     var source = SpreadsheetApp.getActiveSpreadsheet();
+    if(typeof ensureEvaluationModelSelectionTrigger_==='function')ensureEvaluationModelSelectionTrigger_(source);
     var destinations = [];
     var commonName = getConfig().masterSheet;
     var common = source.getSheetByName(commonName);
@@ -194,6 +202,7 @@ function runEvaluationPipeline() {
       seen[identity] = true;
       try {
         EVALUATION_CONTEXT_ = {source: source, sheet: sheet};
+        if(typeof collectEvaluationModelChoices_==='function')collectEvaluationModelChoices_(source,sheet);
         var generation = processGeminiIndividually();
         var failures = String(generation || '').match(/, (\d+) failed$/);
         if (failures && Number(failures[1])) errors.push(sheet.getName() + ': ' + generation);
