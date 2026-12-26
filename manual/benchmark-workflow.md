@@ -1,49 +1,67 @@
-# Run and compare benchmarks in the TEST spreadsheet
+# Benchmark workflow
 
-Use these steps after the Apps Script changes from this branch are installed in the TEST spreadsheet. Reload the spreadsheet to refresh the menu.
+## 1. Prepare a safe DEV project
 
-## Choose the input set
+Follow the repository README. Verify the personal DEV Script ID and workbook before pushing. Keep API keys and judge credentials only in Script Properties. A saved key is reused; adding another copy is not a setup step.
 
-| Tab | Use | Items checked in the TEST sheet on 5 December 2026 |
-| --- | --- | ---: |
-| BenchmarkPilotV1 | Repeatable pilot with the same saved inputs | 5 |
-| BenchmarkSetA | General benchmark | 50 |
-| BenchmarkSetB | Flagged cases for regression checks | 8 |
+## 2. Agree and review the fixed datasets
 
-When adding items to Set A or Set B, keep the existing columns in order. Check that each Drive URL identifies a distinct file within its set and that the problem code at the start of column D has a mapping in Meta. Keep the set rows in the same order while creating and queueing runs you plan to compare.
+- Agree Set A policy: 25 problems x 8 or 40 x 5. No rows are rearranged automatically.
+- Use **Prepare dataset review worksheet**. A human reviews the actual flowchart logic, expected verdict, issue/reason and source evidence, then records their name, decision and date.
+- Keep the eight Vishal core cases. Import additional candidates only from an explicitly configured source list. Review them before **Add approved Set B candidates**. The long-term target remains 15–50 reviewed cases.
+- Keep `BenchmarkPilotV1` fixed during a test cycle. It uses all five to ten files. Do not regenerate or replace it between providers.
 
-## Create and queue a run
+## 3. Configure and queue a run
 
-1. Open **Benchmark Runner → Start benchmark run…**. Choose the set, Gemini model, and reasoning level.
-2. For Set A or Set B, enter an item count or select **Use full set**. An item count takes that many rows from the beginning of the set. The fixed pilot always uses its five saved rows.
-3. Select **Create run** and note the returned Run ID. Check the set, model, status, and sample size on its row in **BenchmarkRuns**.
-4. Check that this is the last **NEW** row in **BenchmarkRuns**. Then select **Benchmark Runner → Queue latest NEW run**.
-5. Filter **BenchmarkResults** by the Run ID. Verify the expected count and the problem codes and flowchart URLs. Select **Benchmark Runner → Validate a run…** and enter the same Run ID to check the mappings.
+1. Open **Benchmark Runner → Start benchmark run**.
+2. Choose the fixed dataset, provider and exact approved model from the dropdown.
+3. Choose a supported reasoning setting. Non-reasoning/unknown model profiles offer `default`. The selected supported effort is sent and recorded; it is not silently ignored.
+4. Create the run and note its Run ID.
+5. Use **Queue latest NEW run**. Check the item count, immutable File IDs, dataset hash, model and reasoning.
+6. Use **Validate a run**. This checks snapshot/config drift, source file format/size and judge mapping. It does not generate code or submit anything.
 
-## Process and review
+Full Set A needs a confirmed policy and completed named manual reviews. Use the fixed pilot to test the workflow while dataset approvals are pending.
 
-1. For the same Run ID, use **Generate next item for Run ID…**, **Submit next generated item for Run ID…**, and **Poll next verdict for Run ID…**. Repeat for the remaining items and allow pending judge results to finish.
-2. Open **BenchmarkResults** to review item statuses and verdicts. Use **Benchmark Runner → Refresh run summary** and **Refresh benchmark dashboard** to update the summary views.
-3. To compare models, create and process a second run with the same set and item count. Confirm both runs contain the same flowchart URLs in **BenchmarkResults**. Select **Compare two runs…** and enter both Run IDs. The generated comparison tab shows verdict changes and items still pending.
+## 4. Process
 
-## Check the larger-set option
+Use **Process run automatically** for that Run ID. The timer handles generation, submission and verdict polling. One active run is allowed at a time. It does not resubmit an existing submission ID. Per-item polling state is stored on the result row and survives pause/resume.
 
-On the TEST spreadsheet, create a Set A run for 20 items and queue it. Verify 20 rows for its Run ID in **BenchmarkResults**. Repeat with **Use full set** and verify the queued count matches the current Set A count. These checks end at the queue and use spreadsheet data only.
+The manual alternative is **Generate next item → Submit next generated item → Poll next verdict**, always for the same Run ID. If a verdict is pending, repeat only Poll.
 
-## Process a queued run automatically
+Check generated-code URL, provider/model/version, applied reasoning, input format, usage, time, pricing receipt, submission ID, verdict and status. An incomplete/refused AI response stops at generation. PDF input uses the provider's PDF path rather than being mislabelled as an image.
 
-1. In the TEST spreadsheet, queue a run and confirm its Run ID and item count in **BenchmarkResults**.
-2. Select **Benchmark Runner → Process run automatically…** and enter the Run ID. Approve the Google Apps Script permissions when prompted. The scheduled trigger runs as the Google account that starts it.
-3. Follow the same Run ID in **BenchmarkResults**. Items move from **QUEUED** to **GENERATED**, **JUDGE_SUBMITTED**, and **VERDICT_READY**. The worker performs one external operation per scheduled execution, roughly once a minute. Pending verdicts are checked in rotation once submissions are queued with the judge.
-4. On completion, check **BenchmarkRuns** for **COMPLETED** or **COMPLETED_WITH_ERRORS**. Check **BenchmarkNotifications** for the completion record and **BenchmarkDashboard** for the refreshed results.
-5. To pause, select **Stop automatic processing**. Start the same Run ID to resume the remaining items. An interrupted generation or submission is marked **AUTOMATION_REVIEW_ERROR**. Inspect the Drive or DOMjudge record before taking manual action. For **VERDICT_TIMEOUT_ERROR**, use the existing submission ID to check DOMjudge.
+A legacy queued run without immutable receipts cannot safely start new generation under a changed deployment. Preserve its results and submissions; use a new snapshotted run. A legacy active worker is paused for review instead of rewriting its queued rows.
 
-For the first live check after deployment, queue one item from Set A. Confirm the code link, submission ID, and verdict appear for that same result row before trying a larger run. The automatic path is also covered by local tests with simulated Sheets, triggers, and processing functions.
+## 5. Errors and retries
 
-## Use Gemini 3.8 Flash for TEST Form uploads
+Open **Error and retry view**. Copy the exact Run ID and immutable Item ID to **Retry one reviewed error item**.
 
-After installing this branch in the TEST spreadsheet's bound Apps Script project, open **Project Settings → Script properties** and add `FORM_EVALUATION_GEMINI_MODEL` with value `gemini-3.8-flash`. The setting applies to the Form evaluator in that Apps Script project, including all submitters. Projects without the setting retain the existing default. The copied-form pipeline uses individual generation when the setting is present so the same scheduled pipeline can submit the generated code and check verdicts without a separate Gemini batch poller.
+- Existing submission ID: only poll the existing submission.
+- Generation error without saved code: fix the cause, then retry generation.
+- Ambiguous submission without an ID: inspect the judge first. Record Reviewer, Review Decision `APPROVE_RESUBMIT`, and Review Reason before retrying. A repeated API call is not proof that the earlier submission failed.
 
-1. In the TEST Form, submit one flowchart. To compare against an older result, use the same problem and image.
-2. In **EvaluationSubmissions**, locate the new response by upload time and image. Verify **Model Used** is `gemini-3.8-flash`, then check **Code File URL**, **Submission ID**, and **Verdict**. **Model Version** records the version returned by Gemini when it is available.
-3. Open the submitter’s filtered results tab, if one is configured, to see the same status and verdict. Older completed rows retain their recorded model and verdict.
+Retry actions are preserved in `BenchmarkRetryLog`. Invalid statuses need review; do not erase existing code URLs, IDs or verdicts.
+
+## 6. Completion and dashboard
+
+The parent Run ID becomes COMPLETED, COMPLETED_WITH_ERRORS or FAILED from the saved child states. Existing finish times are retained. **Reconcile parent run statuses** updates parent summaries without submitting code.
+
+A one-time in-sheet completion record contains item/error counts and links. **Refresh run summary** and **Refresh benchmark dashboard** create new snapshots. Grouped dashboard results show provider, model, reasoning, dataset version, average generation time, known cost and missing-cost counts. Earlier snapshots are retained.
+
+## 7. Compare and export
+
+1. Complete both runs on exactly the same fixed dataset and compatible prompt/judge/mapping receipts.
+2. Select **Compare two runs** and enter the two Run IDs.
+3. Check SAME_VERDICT, AC→WA, WA→AC, OTHER_CHANGED, NOT_RUN and NOT_COMPARABLE totals. Pending/error results are not model verdict changes.
+4. A report Refresh creates a new version; it never silently overwrites the previous report.
+5. Open the desired comparison, summary, dashboard, errors or results tab and choose **Download active benchmark report as CSV**. Review the downloaded headings, quoted cells and totals. PDF export is outside the agreed scope.
+
+A verdict difference does not by itself establish a model defect. Review the original flowchart, generated code, expected verdict and judge tests.
+
+## 8. Acceptance order
+
+After P0 fixes and P1 dataset/comparison review: run the same fixed pilot on Gemini, run it on OpenAI, compare the two completed runs, then obtain approval for the full approved Set A. Do not count a failed or manually corrupted status as clean acceptance. Keep all receipts and verification gaps.
+
+## 9. Team deployment
+
+Start from staging, use a feature branch, test on a personal DEV project, and merge reviewed code. Before shared deployment, notify the team and use the receipt-based deployment procedure. API secrets are not part of the source push. If live code has drifted, stop and review that drift instead of overwriting it.

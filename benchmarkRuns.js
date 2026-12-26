@@ -75,13 +75,17 @@ function benchmarkRunProblemCode_(value) {
 function createBenchmarkRun() {
   return createConfiguredBenchmarkRun(
     'BenchmarkSetA',
-    'gemini-3.1-pro-preview',
+    getConfig().geminiModel,
     'medium'
   );
 }
 
 /** Creates a run from explicitly selected benchmark settings. */
-function createConfiguredBenchmarkRun(setName, model, reasoningLevel, sampleSize) {
+function createConfiguredBenchmarkRun(setName, model, reasoningLevel, sampleSize, provider) {
+  return withBenchmarkLock_(()=>createConfiguredBenchmarkRun_(setName,model,reasoningLevel,sampleSize,provider));
+}
+
+function createConfiguredBenchmarkRun_(setName, model, reasoningLevel, sampleSize, provider) {
   const SET_NAME = String(setName || '').trim();
   const MODEL = String(model || '').trim();
   const REASONING_LEVEL = String(reasoningLevel || '').trim();
@@ -109,13 +113,13 @@ function createConfiguredBenchmarkRun(setName, model, reasoningLevel, sampleSize
   if (itemCount === 0) {
     throw new Error(`${SET_NAME} has no items.`);
   }
-  const requestedSize = sampleSize === 'all'
-    ? itemCount
-    : (sampleSize == null || sampleSize === '' ? BENCHMARK_PILOT_SIZE : Number(sampleSize));
-  const SAMPLE_SIZE = SET_NAME === BENCHMARK_PILOT_TAB ? BENCHMARK_PILOT_SIZE : requestedSize;
-  if (!Number.isInteger(SAMPLE_SIZE) || SAMPLE_SIZE < 1 || SAMPLE_SIZE > itemCount) {
-    throw new Error('Choose a whole number between 1 and ' + itemCount + ', or use the full set.');
+  if (SET_NAME !== BENCHMARK_PILOT_TAB && sampleSize != null && sampleSize !== '' && sampleSize !== 'all' && Number(sampleSize) !== itemCount) {
+    throw new Error('Fixed datasets run in full. Use BenchmarkPilotV1 for a small repeatable test.');
   }
+  const SAMPLE_SIZE = itemCount;
+  if (SET_NAME === BENCHMARK_PILOT_TAB && (itemCount < 5 || itemCount > 10)) throw new Error('The fixed pilot must contain 5–10 approved items.');
+  const plan = buildBenchmarkRunPlan_(ss, SET_NAME, MODEL, REASONING_LEVEL);
+  if(provider && String(provider)!==plan.provider)throw new Error('Provider and model do not match.');
   const sampleHeader = runsSheet.getRange(1, 8).getValue();
   if (sampleHeader && sampleHeader !== 'Sample Size') {
     throw new Error('BenchmarkRuns column H is already in use; cannot save sample size safely.');
@@ -146,24 +150,38 @@ function createConfiguredBenchmarkRun(setName, model, reasoningLevel, sampleSize
     SAMPLE_SIZE
   ]);
 
+  saveBenchmarkRunPlan_(ss, runsSheet, runsSheet.getLastRow(), runId, plan);
   ensureBenchmarkResultsCostColumn_(ss);
   return `${runId} created for the first ${SAMPLE_SIZE} ${SET_NAME} items.`;
 }
 
 /** Opens a small dialog so a user can select a set, model and reasoning level. */
 function showBenchmarkRunDialog() {
-  const html = HtmlService.createHtmlOutput(`
-    <style>body{font:14px Arial;padding:16px}label{display:block;margin-top:12px}select,input,button{width:100%;box-sizing:border-box;padding:8px;margin-top:4px}button{margin-top:18px;background:#1a73e8;color:#fff;border:0;border-radius:4px}</style>
+  const cfg=getConfig(), props=PropertiesService.getScriptProperties();
+  let options={gemini:[cfg.geminiModel],openai:[cfg.openaiModel]};
+  const configured=props.getProperty('BENCHMARK_MODEL_OPTIONS');
+  if(configured){try{const parsed=JSON.parse(configured);['gemini','openai'].forEach(p=>{if(Array.isArray(parsed[p])&&parsed[p].length)options[p]=parsed[p].map(String);});}catch(_){throw new Error('BENCHMARK_MODEL_OPTIONS must be valid JSON.');}}
+  const levels={};options.openai.forEach(model=>{levels[model]=getOpenAIReasoningLevels_(model);});
+  const data=JSON.stringify({options:options,levels:levels,provider:cfg.evaluationProvider}).replace(/</g,'\\u003c');
+  const html=HtmlService.createHtmlOutput(`
+    <style>body{font:14px Arial;padding:16px}label{display:block;margin-top:12px}select,button{width:100%;padding:8px;box-sizing:border-box}button{margin-top:18px}</style>
     <h3>Start benchmark run</h3>
-    <label>Benchmark set<select id="set" onchange="updateSample()"><option>BenchmarkSetA</option><option>BenchmarkSetB</option><option>${BENCHMARK_PILOT_TAB}</option></select></label>
-    <label>Model<input id="model" value="gemini-3.1-pro-preview"><small>Use a Gemini model name (for example, gemini-3.1-pro-preview) or an OpenAI model name (for example, gpt-4.1).</small></label>
-    <label>Reasoning level<select id="reasoning"><option>low</option><option selected>medium</option><option>high</option></select></label>
-    <label>Sample size<input id="sample" type="number" min="1" step="1" value="5"></label>
-    <label><input id="full" type="checkbox" style="width:auto" onchange="updateSample()"> Use full set</label>
+    <p>Each run uses its entire fixed dataset. Choose the pilot for a small repeatable test.</p>
+    <label>Dataset<select id="set"><option>BenchmarkPilotV1</option><option>BenchmarkSetA</option><option>BenchmarkSetB</option></select></label>
+    <label>Provider<select id="provider" onchange="models()"><option value="gemini">Gemini</option><option value="openai">OpenAI</option></select></label>
+    <label>Model<select id="model" onchange="reasoning()"></select></label>
+    <label>Reasoning<select id="reasoning"></select></label>
+    <p>Only configured reasoning options are shown. Default uses provider defaults.</p>
     <button onclick="start()">Create run</button><p id="message"></p>
-    <script>function updateSample(){const sample=document.getElementById('sample');const full=document.getElementById('full');const pilot=document.getElementById('set').value==='${BENCHMARK_PILOT_TAB}';full.disabled=pilot;sample.disabled=pilot||full.checked;if(pilot)sample.value=${BENCHMARK_PILOT_SIZE};}function start(){const b=document.querySelector('button');b.disabled=true;google.script.run.withSuccessHandler(r=>{document.getElementById('message').textContent=r;b.disabled=false;}).withFailureHandler(e=>{document.getElementById('message').textContent=e.message;b.disabled=false;}).createConfiguredBenchmarkRun(document.getElementById('set').value,document.getElementById('model').value,document.getElementById('reasoning').value,document.getElementById('full').checked?'all':document.getElementById('sample').value);}</script>`)
-    .setWidth(360).setHeight(390);
-  SpreadsheetApp.getUi().showModalDialog(html, 'Start benchmark run');
+    <script>
+    const config=${data};
+    function fill(id,values){const s=document.getElementById(id);s.textContent='';values.forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;s.appendChild(o);});}
+    function models(){fill('model',config.options[document.getElementById('provider').value]);reasoning();}
+    function reasoning(){const p=document.getElementById('provider').value;fill('reasoning',p==='gemini'?['low','medium','high','default']:['default',...(config.levels[document.getElementById('model').value]||[])]);document.getElementById('reasoning').value=p==='gemini'?'medium':'default';}
+    function start(){const b=document.querySelector('button');b.disabled=true;google.script.run.withSuccessHandler(r=>{document.getElementById('message').textContent=r;b.disabled=false;}).withFailureHandler(e=>{document.getElementById('message').textContent=e.message;b.disabled=false;}).createConfiguredBenchmarkRun(document.getElementById('set').value,document.getElementById('model').value,document.getElementById('reasoning').value,'all',document.getElementById('provider').value);}
+    document.getElementById('provider').value=config.provider;models();
+    </script>`).setWidth(420).setHeight(540);
+  SpreadsheetApp.getUi().showModalDialog(html,'Start benchmark run');
 }
 
 function ensureBenchmarkResultsCostColumn_(ss) {
@@ -173,20 +191,87 @@ function ensureBenchmarkResultsCostColumn_(ss) {
   if (!headerCell.getValue()) headerCell.setValue('Estimated Cost (USD)');
 }
 
-function getBenchmarkEstimatedCost_(ss, model, usage) {
-  const pricingSheet = ss.getSheetByName('ModelPricing');
-  if (!pricingSheet) return '';
-  const priceRows = pricingSheet.getDataRange().getValues().slice(1);
-  const price = priceRows.find(row => String(row[0]).trim() === String(model).trim());
-  if (!price) return '';
-
-  const inputRate = Number(price[1]);
-  const outputRate = Number(price[2]);
-  if (!Number.isFinite(inputRate) || !Number.isFinite(outputRate)) return '';
-  const inputTokens = Number(usage.promptTokenCount || 0);
-  const outputTokens = Number(usage.candidatesTokenCount || 0) + Number(usage.thoughtsTokenCount || 0);
-  return Number(((inputTokens * inputRate + outputTokens * outputRate) / 1000000).toFixed(9));
+/** Add review fields without changing existing result columns or review data. */
+function addBenchmarkReviewFields() {
+  const ss = SpreadsheetApp.openById(getBenchmarkSpreadsheetId_());
+  const sheet = ss.getSheetByName('BenchmarkResults');
+  if (!sheet) throw new Error('BenchmarkResults tab not found.');
+  const required = ['Reviewer', 'Review Comment', 'Review Decision', 'Review Reason'];
+  const lastColumn = sheet.getLastColumn();
+  const headers = lastColumn ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0] : [];
+  const missing = required.filter(name => !headers.some(header => String(header).trim().toLowerCase() === name.toLowerCase()));
+  if (!missing.length) return 'Manual review fields already exist in BenchmarkResults.';
+  const extraColumns = lastColumn + missing.length - sheet.getMaxColumns();
+  if (extraColumns > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), extraColumns);
+  sheet.getRange(1, lastColumn + 1, 1, missing.length).setValues([missing]);
+  return 'Added manual review fields to BenchmarkResults: ' + missing.join(', ');
 }
+
+/** Build a snapshot, leaving previous reports and result rows untouched. */
+function buildBenchmarkDashboardRows_(runs, results) {
+  const headers = ['Run ID', 'Set', 'Model', 'Reasoning', 'Run Status', 'Items', 'AC', 'WA', 'Pending', 'Errors', 'Total Tokens', 'Known Cost (USD)', 'Items Without Cost', 'Generation Time (ms)'];
+  const output = [headers];
+  const grouped = {};
+  results.slice(1).forEach(row => {
+    const id = String(row[0] || '').trim();
+    if (id) {
+      if (!grouped[id]) grouped[id] = [];
+      grouped[id].push(row);
+    }
+  });
+  runs.slice(1).forEach(run => {
+    const id = String(run[0] || '').trim();
+    if (!id) return;
+    const items = grouped[id] || [];
+    let ac = 0, wa = 0, pending = 0, errors = 0, tokens = 0, cost = 0, noCost = 0, time = 0;
+    items.forEach(item => {
+      const status = String(item[9] || '').toUpperCase();
+      const verdict = String(item[12] || '').trim().toUpperCase();
+      if (verdict === 'AC' || verdict === 'ACCEPTED' || verdict === 'CORRECT') ac++;
+      if (verdict === 'WA' || verdict === 'WRONG ANSWER') wa++;
+      if (status.includes('ERROR') || status === 'FAILED') errors++;
+      else if (!verdict) pending++;
+      tokens += Number(item[15]) || 0;
+      time += Number(item[16]) || 0;
+      if (item[18] === '' || item[18] == null || !Number.isFinite(Number(item[18]))) noCost++;
+      else cost += Number(item[18]);
+    });
+    output.push([id, run[1] || '', run[2] || '', run[3] || '', run[4] || '', items.length, ac, wa, pending, errors, tokens, noCost === items.length ? '' : cost, noCost, time]);
+  });
+  return output;
+}
+
+function createBenchmarkDashboardSnapshot() {
+  return refreshBenchmarkDashboardSnapshot_();
+}
+
+function benchmarkRowsToCsv_(rows) {
+  return rows.map(row => row.map(value => {
+    let text = value == null ? '' : value instanceof Date ? value.toISOString() : String(value);
+    if (/^[\s\t\r]*[=+@-]/.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  }).join(',')).join('\r\n');
+}
+
+/** Download the selected dashboard or comparison without creating Drive files. */
+function downloadBenchmarkReportCsv() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getActiveSheet();
+  const name = sheet.getName();
+  if (!/^Benchmark(Dashboard(?:_\d+)?|RunSummary(?:_\d+)?|Comparison_[A-Za-z0-9_-]+|Errors(?:_\d+)?|Results)$/.test(name)) {
+    throw new Error('Open a benchmark dashboard, run summary, comparison, errors or result tab first.');
+  }
+  const csv = benchmarkRowsToCsv_(sheet.getDataRange().getDisplayValues());
+  const payload = JSON.stringify(csv).replace(/</g, '\\u003c');
+  const filename = JSON.stringify(name + '.csv');
+  const html = '<p>Your report is ready.</p><button id="download">Download CSV</button><script>document.getElementById("download").onclick=function(){var a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["\\ufeff",' + payload + '],{type:"text/csv;charset=utf-8"}));a.download=' + filename + ';a.click();setTimeout(function(){URL.revokeObjectURL(a.href)},1000)};</script>';
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(350).setHeight(130), 'Download benchmark report');
+}
+
+function getBenchmarkEstimatedCost_(ss, model, usage) {
+  return benchmarkPricingRecord_(ss, model, usage).cost;
+}
+
 function queueBenchmarkRun() {
   const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
 
@@ -237,17 +322,10 @@ function queueBenchmarkRun() {
     }
   }
 
-  const setValues = setSheet.getDataRange().getValues();
-  if (setValues.length < 2) {
-    throw new Error(`${setName} has no benchmark items.`);
-  }
-
-  const requestedSize = run[7] === '' || run[7] == null ? setValues.length - 1 : Number(run[7]);
-  if (!Number.isInteger(requestedSize) || requestedSize < 1 || requestedSize > setValues.length - 1) {
-    throw new Error('Invalid or unavailable sample size for this run.');
-  }
-  const items = setValues.slice(1, requestedSize + 1);
-
+  const runRecord = assertBenchmarkRunFresh_(ss, runId);
+  const receipts = benchmarkReceiptSheet_(ss).getDataRange().getValues().slice(1).filter(row=>String(row[0])===String(runId));
+  if (receipts.length !== Number(run[7])) throw new Error('Run snapshot item count is incomplete. Existing data was preserved.');
+  const items = receipts.map(row=>[row[10],row[11],'',row[5],row[7],row[8],row[9]]);
   const queuedRows = items.map((item, index) => [
     runId,               // Run ID
     setName,             // Set Name
@@ -262,6 +340,15 @@ function queueBenchmarkRun() {
     '', '', '', '', '', '', '', '' // actual result fields abhi blank
   ]);
 
+  const metadataHeaders = ['Flowchart File ID','Item ID','Dataset Hash','Prompt Version','Contest ID','Mapping Version','Provider','Expected Verdict','Review Approved By','Review Approval Hash'];
+  const columns = metadataHeaders.map(name=>ensureEvaluationMetadataColumn_(resultsSheet,name));
+  queuedRows.forEach((row,index)=>{
+    const receipt=receipts[index];
+    const metadata=[receipt[6],receipt[3],runRecord.get('Dataset Hash'),runRecord.get('Prompt Version'),runRecord.get('Contest ID'),runRecord.get('Mapping Version'),runRecord.get('Provider'),receipt[13] || '',receipt[14] || '',receipt[16] || ''];
+    columns.forEach((column,i)=>{while(row.length<column)row.push('');row[column-1]=metadata[i];});
+  });
+  const width=Math.max(...queuedRows.map(row=>row.length));
+  queuedRows.forEach(row=>{while(row.length<width)row.push('');});
   const firstResultRow = resultLastRow + 1;
   const lastResultRow = resultLastRow + queuedRows.length;
   const resultCapacity = resultsSheet.getMaxRows();
@@ -286,86 +373,12 @@ function benchmarkProviderForModel_(model) {
 }
 
 function generateBenchmarkCode(fileId, model, reasoningLevel) {
-  if (benchmarkProviderForModel_(model) === 'openai') {
-    const openaiResult = processOpenAIImageRequest(fileId, getPrompt(), 0, model);
-    if (!openaiResult) throw new Error('OpenAI returned no generated code.');
-    const metadata = openaiResult.metadata || {};
-    return {
-      code: openaiResult.content,
-      responseTimeMs: metadata.responseTime || 0,
-      // Preserve the benchmark result schema, which is provider-neutral.
-      usage: {
-        promptTokenCount: metadata.inputTokens || 0,
-        candidatesTokenCount: metadata.outputTokens || 0,
-        totalTokenCount: metadata.totalTokens || 0,
-        thoughtsTokenCount: metadata.thoughtsTokenCount || 0
-      }
-    };
-  }
-
-  const apiKey = getGeminiApiKey();
-
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is missing.');
-  }
-
-  const file = DriveApp.getFileById(fileId);
-  const blob = file.getBlob();
-  const startTime = new Date().getTime();
-
-  const payload = {
-    contents: [{
-      parts: [
-        {
-          inline_data: {
-            mime_type: blob.getContentType(),
-            data: Utilities.base64Encode(blob.getBytes())
-          }
-        },
-        { text: getPrompt() }
-      ]
-    }],
-    generationConfig: {
-      temperature: 0,
-      thinkingConfig: {
-        thinkingLevel: reasoningLevel
-      }
-    }
-  };
-
-  const url =
-    'https://generativelanguage.googleapis.com/v1beta/models/' +
-    model +
-    ':generateContent?key=' +
-    apiKey;
-
-  const response = UrlFetchApp.fetch(url, {
-    method: 'post',
-    contentType: 'application/json',
-    payload: JSON.stringify(payload),
-    muteHttpExceptions: true
-  });
-
-  const responseTimeMs = new Date().getTime() - startTime;
-
-  if (response.getResponseCode() !== 200) {
-    throw new Error('Gemini error: ' + response.getContentText());
-  }
-
-  const json = JSON.parse(response.getContentText());
-  const text = json.candidates?.[0]?.content?.parts?.find(
-    part => typeof part.text === 'string'
-  )?.text;
-
-  if (!text) {
-    throw new Error('Gemini returned no generated code.');
-  }
-
-  return {
-    code: cleanCodeBlock(text),
-    responseTimeMs: responseTimeMs,
-    usage: json.usageMetadata || {}
-  };
+  const provider = benchmarkProviderForModel_(model);
+  const result = processEvaluationRequest_(fileId, getPrompt(), {provider: provider, model: model, reasoning: reasoningLevel});
+  const meta = result.metadata;
+  return {code: result.content, responseTimeMs: meta.responseTime, metadata: meta,
+    usage: {promptTokenCount: meta.inputTokens, candidatesTokenCount: meta.outputTokens, totalTokenCount: meta.totalTokens,
+      thoughtsTokenCount: meta.thoughtsTokenCount, billableOutputTokenCount: meta.billableOutputTokens}};
 }
 function getBenchmarkProblemId(ss, problemCode) {
   const metaSheet = ss.getSheetByName('Meta');
@@ -400,117 +413,20 @@ function processOneBenchmarkItem() {
 }
 
 function processOneBenchmarkItem_() {
-  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
-
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const resultsSheet = ss.getSheetByName('BenchmarkResults');
-  const runsSheet = ss.getSheetByName('BenchmarkRuns');
-
-  const rows = resultsSheet.getDataRange().getValues();
-
-  // First QUEUED item find karo.
-  let rowNumber = -1;
-
-  for (let i = 1; i < rows.length; i++) {
-    if (String(rows[i][9]).trim() === 'QUEUED') {
-      rowNumber = i + 1;
-      break;
-    }
-  }
-
-  if (rowNumber === -1) {
-    throw new Error('No QUEUED benchmark item found.');
-  }
-
-  const item = rows[rowNumber - 1];
-  const runId = item[0];
-  const problemText = item[3];
-  const flowchartUrl = item[4];
-  const model = item[7];
-  const reasoningLevel = item[8];
-  const problemCode = String(problemText).split(' ')[0].trim();
-
-  // Status = PROCESSING
-  resultsSheet.getRange(rowNumber, 10).setValue('PROCESSING');
-
-  try {
-    const fileId = getFileIdFromUrl(flowchartUrl);
-
-    if (!fileId) {
-      throw new Error('Invalid Flowchart URL.');
-    }
-
-    const geminiResult = generateBenchmarkCode(
-      fileId,
-      model,
-      reasoningLevel
-    );
-
-    const codeUrl = saveCodeToDrive(
-      new Date(),
-      'benchmark',
-      problemCode,
-      geminiResult.code
-    );
-
-    if (!codeUrl) {
-      throw new Error('Generated code could not be saved to Drive.');
-    }
-
-    const domjudgeProblemId = getBenchmarkSubmissionProblemId_(ss, problemCode);
-    const submissionId = submitToDomjudge(
-      geminiResult.code,
-      domjudgeProblemId
-    );
-
-    if (!submissionId) {
-      throw new Error('DOMjudge submission failed.');
-    }
-
-    const usage = geminiResult.usage;
-    const estimatedCost = getBenchmarkEstimatedCost_(ss, model, usage);
-    ensureBenchmarkResultsCostColumn_(ss);
-
-    // Result row update
-    resultsSheet.getRange(rowNumber, 11, 1, 7).setValues([[
-      codeUrl,                                    // K Generated Code URL
-      submissionId,                               // L DOMjudge Submission ID
-      '',                                         // M New Verdict (polling ke baad)
-      usage.promptTokenCount || 0,                // N Input Tokens
-      usage.candidatesTokenCount || 0,            // O Output Tokens
-      usage.totalTokenCount || 0,                 // P Total Tokens
-      geminiResult.responseTimeMs                 // Q Response Time
-    ]]);
-
-    resultsSheet.getRange(rowNumber, 10)
-      .setValue('JUDGE_SUBMITTED');
-    resultsSheet.getRange(rowNumber, 19).setValue(estimatedCost);
-
-    // Run ko RUNNING mark karo.
-    const runRows = runsSheet.getDataRange().getValues();
-
-    for (let i = 1; i < runRows.length; i++) {
-      if (runRows[i][0] === runId) {
-        runsSheet.getRange(i + 1, 5).setValue('RUNNING');
-        break;
-      }
-    }
-
-    return `${runId}: ${problemCode} submitted to DOMjudge.`;
-
-  } catch (error) {
-    resultsSheet.getRange(rowNumber, 10).setValue('ERROR');
-    resultsSheet.getRange(rowNumber, 18)
-      .setValue(String(error.message || error));
-
-    throw error;
-  }
+  const ss=SpreadsheetApp.openById(getBenchmarkSpreadsheetId_());
+  const rows=ss.getSheetByName('BenchmarkResults').getDataRange().getValues();
+  const index=rows.findIndex((row,i)=>i>0&&row[9]==='QUEUED');
+  if(index<1)throw new Error('No QUEUED benchmark item found.');
+  const runId=String(rows[index][0]);
+  generateOneBenchmarkItem_(runId,index+1);
+  return submitOneBenchmarkItem_(runId,index+1);
 }
+
 function generateOneBenchmarkItem(targetRunId) {
   return withManualBenchmarkAction_(targetRunId, () => generateOneBenchmarkItem_(targetRunId));
 }
 
-function generateOneBenchmarkItem_(targetRunId) {
+function generateOneBenchmarkItem_(targetRunId, targetRow) {
   const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
 
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -527,7 +443,8 @@ function generateOneBenchmarkItem_(targetRunId) {
   // Sirf pehla QUEUED item generate hoga.
   for (let i = 1; i < rows.length; i++) {
     if (String(rows[i][9]).trim() === 'QUEUED' &&
-        (!targetRunId || String(rows[i][0]).trim() === String(targetRunId).trim())) {
+        (!targetRunId || String(rows[i][0]).trim() === String(targetRunId).trim()) &&
+        (!targetRow || i + 1 === targetRow)) {
       rowNumber = i + 1;
       break;
     }
@@ -549,6 +466,8 @@ function generateOneBenchmarkItem_(targetRunId) {
   SpreadsheetApp.flush();
 
   try {
+    const receipt=assertBenchmarkRunFresh_(ss, String(runId));
+    assertBenchmarkItemReceipt_(ss,receipt,item,rows[0]);
     const fileId = getFileIdFromUrl(flowchartUrl);
 
     if (!fileId) {
@@ -573,10 +492,13 @@ function generateOneBenchmarkItem_(targetRunId) {
     }
 
     const usage = geminiResult.usage;
-    const estimatedCost = getBenchmarkEstimatedCost_(ss, model, usage);
+    const estimatedCost = saveBenchmarkPricingEvidence_(ss, resultsSheet, rowNumber, model, usage);
     ensureBenchmarkResultsCostColumn_(ss);
 
-    // K–Q: generated code aur Gemini details save hongi.
+    resultsSheet.getRange(rowNumber,ensureEvaluationMetadataColumn_(resultsSheet,'Generated Code SHA256')).setValue(benchmarkSha256_(geminiResult.code));
+    const generatedMetadata=geminiResult.metadata || {};
+    Object.entries({'Provider':generatedMetadata.provider || benchmarkProviderForModel_(model), 'Model Version':generatedMetadata.modelVersion || '', 'Response ID':generatedMetadata.responseId || '', 'Input Format':generatedMetadata.inputFormat || '', 'Applied Reasoning':generatedMetadata.reasoningLevel || reasoningLevel}).forEach(([name,value])=>resultsSheet.getRange(rowNumber,ensureEvaluationMetadataColumn_(resultsSheet,name)).setValue(value));
+    // K–Q: generated code and usage receipt.
     resultsSheet.getRange(rowNumber, 11, 1, 7).setValues([[
       codeUrl,
       '',
@@ -600,6 +522,7 @@ function generateOneBenchmarkItem_(targetRunId) {
       }
     }
 
+    refreshBenchmarkRunSafely_(ss, String(runId));
     return `${runId}: ${problemCode} code generated and saved.`;
 
   } catch (error) {
@@ -607,6 +530,7 @@ function generateOneBenchmarkItem_(targetRunId) {
     resultsSheet.getRange(rowNumber, 18)
       .setValue(String(error.message || error));
 
+    if (typeof runId !== 'undefined') refreshBenchmarkRunSafely_(ss, String(runId));
     throw error;
   }
 }
@@ -614,7 +538,7 @@ function submitOneBenchmarkItem(targetRunId) {
   return withManualBenchmarkAction_(targetRunId, () => submitOneBenchmarkItem_(targetRunId));
 }
 
-function submitOneBenchmarkItem_(targetRunId) {
+function submitOneBenchmarkItem_(targetRunId, targetRow) {
   const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
 
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -624,7 +548,8 @@ function submitOneBenchmarkItem_(targetRunId) {
 
   for (let i = 1; i < rows.length; i++) {
     if (String(rows[i][9]).trim() === 'GENERATED' &&
-        (!targetRunId || String(rows[i][0]).trim() === String(targetRunId).trim())) {
+        (!targetRunId || String(rows[i][0]).trim() === String(targetRunId).trim()) &&
+        (!targetRow || i + 1 === targetRow)) {
       rowNumber = i + 1;
       break;
     }
@@ -635,19 +560,28 @@ function submitOneBenchmarkItem_(targetRunId) {
   }
 
   const item = rows[rowNumber - 1];
+  const runId = item[0];
   const problemCode = String(item[3]).split(' ')[0].trim();
   const codeUrl = item[10];
 
+  if (item[11]) {
+    resultsSheet.getRange(rowNumber,10).setValue('JUDGE_SUBMITTED');
+    return 'Existing submission retained. Poll its verdict; no second submission was sent.';
+  }
   // Submit se pehle status save karte hain.
   resultsSheet.getRange(rowNumber, 10).setValue('SUBMITTING');
   SpreadsheetApp.flush();
 
   try {
+    const receipt=assertBenchmarkRunFresh_(ss, String(runId));
+    assertBenchmarkItemReceipt_(ss,receipt,item,rows[0]);
     const codeFileId = getFileIdFromUrl(codeUrl);
     const code = DriveApp.getFileById(codeFileId)
       .getBlob()
       .getDataAsString();
 
+    const hashColumn=rows[0].indexOf('Generated Code SHA256');
+    if(hashColumn<0||!item[hashColumn]||benchmarkSha256_(code)!==item[hashColumn])throw new Error('Generated code changed or its receipt is missing. Review before submitting.');
     const domjudgeProblemId = getBenchmarkSubmissionProblemId_(ss, problemCode);
     const submissionId = submitToDomjudge(code, domjudgeProblemId);
 
@@ -659,6 +593,7 @@ function submitOneBenchmarkItem_(targetRunId) {
     resultsSheet.getRange(rowNumber, 10).setValue('JUDGE_SUBMITTED');
     resultsSheet.getRange(rowNumber, 18).setValue('');
 
+    refreshBenchmarkRunSafely_(ss, String(runId));
     return `${problemCode} submitted: ${submissionId}`;
 
   } catch (error) {
@@ -666,6 +601,7 @@ function submitOneBenchmarkItem_(targetRunId) {
     resultsSheet.getRange(rowNumber, 18)
       .setValue(String(error.message || error));
 
+    if (typeof runId !== 'undefined') refreshBenchmarkRunSafely_(ss, String(runId));
     throw error;
   }
 }
@@ -744,7 +680,7 @@ const BENCHMARK_RUN_SUMMARY_HEADERS = [
   'Total Items', 'Queued', 'Generated', 'Judge Submitted', 'Verdict Ready',
   'AC', 'WA', 'Other Verdicts', 'Errors', 'Input Tokens', 'Output Tokens',
   'Total Tokens', 'Total Response Time (ms)', 'Total Estimated Cost (USD)',
-  'Last Updated At'
+  'Last Updated At', 'Items Without Cost', 'Known Cost (USD)', 'Measured Items'
 ];
 
 const BENCHMARK_DASHBOARD_HEADERS = [
@@ -763,7 +699,7 @@ function calculateBenchmarkRunSummary_(runRow, resultRows) {
     runId: String(runRow[0] || '').trim(), setName: runRow[1] || '', model: runRow[2] || '',
     reasoningLevel: runRow[3] || '', total: 0, queued: 0, generated: 0,
     submitted: 0, ready: 0, ac: 0, wa: 0, otherVerdicts: 0, errors: 0,
-    inputTokens: 0, outputTokens: 0, totalTokens: 0, responseTime: 0, cost: 0
+    inputTokens: 0, outputTokens: 0, totalTokens: 0, responseTime: 0, cost: 0, missingCost: 0, invalidStatuses: 0, measuredItems: 0
   };
   resultRows.forEach(row => {
     if (String(row[0] || '').trim() !== summary.runId) return;
@@ -773,22 +709,29 @@ function calculateBenchmarkRunSummary_(runRow, resultRows) {
     if (state === 'QUEUED') summary.queued += 1;
     if (state === 'GENERATED') summary.generated += 1;
     if (state === 'JUDGE_SUBMITTED') summary.submitted += 1;
-    if (state === 'VERDICT_READY') summary.ready += 1;
+    if (state === 'VERDICT_READY' && verdict) summary.ready += 1;
+    if (!/^(QUEUED|GENERATING|PROCESSING|GENERATED|SUBMITTING|JUDGE_SUBMITTED|VERDICT_READY|.*ERROR|ERROR)$/.test(state) || (state === 'VERDICT_READY' && !verdict)) {summary.invalidStatuses += 1;summary.errors += 1;}
     if (/ERROR$/.test(state) || state === 'ERROR') summary.errors += 1;
-    if (verdict === 'AC' || verdict === 'ACCEPTED' || verdict === 'CORRECT') summary.ac += 1;
-    else if (verdict === 'WA' || verdict === 'WRONG_ANSWER' || verdict === 'WRONG ANSWER') summary.wa += 1;
-    else if (verdict) summary.otherVerdicts += 1;
+    if (state === 'VERDICT_READY') {
+      if (verdict === 'AC' || verdict === 'ACCEPTED' || verdict === 'CORRECT') summary.ac += 1;
+      else if (verdict === 'WA' || verdict === 'WRONG_ANSWER' || verdict === 'WRONG ANSWER') summary.wa += 1;
+      else if (verdict) summary.otherVerdicts += 1;
+    }
     summary.inputTokens += Number(row[13]) || 0;
     summary.outputTokens += Number(row[14]) || 0;
     summary.totalTokens += Number(row[15]) || 0;
     summary.responseTime += Number(row[16]) || 0;
-    summary.cost += Number(row[18]) || 0;
+    if (row[16] !== '' && row[16] != null && Number.isFinite(Number(row[16]))) summary.measuredItems += 1;
+    if (row[18] === '' || row[18] == null || !Number.isFinite(Number(row[18]))) summary.missingCost += 1;
+    else summary.cost += Number(row[18]);
   });
   return summary;
 }
 
 function benchmarkRunStatusFromSummary_(summary) {
   if (!summary.total) return 'NEW';
+  if (summary.invalidStatuses) return 'FAILED';
+  if (summary.errors === summary.total) return 'FAILED';
   if (summary.ready + summary.errors === summary.total) return summary.errors ? 'COMPLETED_WITH_ERRORS' : 'COMPLETED';
   if (summary.errors && !summary.queued && !summary.generated && !summary.submitted) return 'FAILED';
   if (summary.queued) return 'QUEUED';
@@ -804,7 +747,7 @@ function buildBenchmarkRunSummaryRows_(runs, resultRows, now) {
       summary.total, summary.queued, summary.generated, summary.submitted, summary.ready,
       summary.ac, summary.wa, summary.otherVerdicts, summary.errors, summary.inputTokens,
       summary.outputTokens, summary.totalTokens, summary.responseTime,
-      Number(summary.cost.toFixed(9)), now];
+      summary.missingCost ? '' : Number(summary.cost.toFixed(9)), now, summary.missingCost, Number(summary.cost.toFixed(9)), summary.measuredItems];
   });
 }
 
@@ -845,20 +788,11 @@ function ensureBenchmarkRunSummarySheet_(ss) {
 
 /** Rebuilds the summary sheet from BenchmarkRuns and BenchmarkResults. */
 function refreshBenchmarkRunSummary() {
-  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const runsSheet = ss.getSheetByName('BenchmarkRuns');
-  const resultsSheet = ss.getSheetByName('BenchmarkResults');
-  if (!runsSheet || !resultsSheet) throw new Error('BenchmarkRuns or BenchmarkResults tab not found.');
-  const runs = runsSheet.getDataRange().getValues().slice(1);
-  const resultRows = resultsSheet.getDataRange().getValues().slice(1);
-  const summarySheet = ensureBenchmarkRunSummarySheet_(ss);
-  if (summarySheet.getLastRow() > 1) {
-    summarySheet.getRange(2, 1, summarySheet.getLastRow() - 1, BENCHMARK_RUN_SUMMARY_HEADERS.length).clearContent();
-  }
-  const output = buildBenchmarkRunSummaryRows_(runs, resultRows, new Date());
-  if (output.length) summarySheet.getRange(2, 1, output.length, BENCHMARK_RUN_SUMMARY_HEADERS.length).setValues(output);
-  return `${output.length} benchmark run summaries refreshed.`;
+  const ss=SpreadsheetApp.openById(getBenchmarkSpreadsheetId_());
+  const runs=ss.getSheetByName('BenchmarkRuns'),results=ss.getSheetByName('BenchmarkResults');
+  if(!runs||!results)throw new Error('Run/result tabs are missing.');
+  const rows=buildBenchmarkRunSummaryRows_(runs.getDataRange().getValues().slice(1),results.getDataRange().getValues().slice(1),new Date());
+  return createBenchmarkView_(ss,'BenchmarkRunSummary',[BENCHMARK_RUN_SUMMARY_HEADERS.slice(),...rows]).getName()+' created. Previous snapshots were kept.';
 }
 
 function ensureBenchmarkDashboardSheet_(ss) {
@@ -873,26 +807,7 @@ function ensureBenchmarkDashboardSheet_(ss) {
 
 /** Rebuilds a readable overview of all benchmark runs. */
 function refreshBenchmarkDashboard() {
-  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const runsSheet = ss.getSheetByName('BenchmarkRuns');
-  const resultsSheet = ss.getSheetByName('BenchmarkResults');
-  if (!runsSheet || !resultsSheet) throw new Error('BenchmarkRuns or BenchmarkResults tab not found.');
-  const summaries = buildBenchmarkRunSummaryRows_(runsSheet.getDataRange().getValues().slice(1),
-    resultsSheet.getDataRange().getValues().slice(1), new Date());
-  const dashboard = ensureBenchmarkDashboardSheet_(ss);
-  const data = buildBenchmarkDashboardData_(summaries);
-  dashboard.getRange(1, 1).setValue('Benchmark Dashboard');
-  dashboard.getRange(3, 1, 1, 7).setValues([['Total Runs', 'Completed', 'Completed with Errors', 'Active', 'Total AC', 'Total WA', 'Total Cost (USD)']]);
-  dashboard.getRange(4, 1, 1, 7).setValues([[data.metrics.totalRuns, data.metrics.completed,
-    data.metrics.completedWithErrors, data.metrics.active, data.metrics.ac, data.metrics.wa, data.metrics.cost]]);
-  dashboard.getRange(7, 1, 1, BENCHMARK_DASHBOARD_HEADERS.length).setValues([BENCHMARK_DASHBOARD_HEADERS]);
-  if (dashboard.getLastRow() > 7) {
-    dashboard.getRange(8, 1, dashboard.getLastRow() - 7, BENCHMARK_DASHBOARD_HEADERS.length).clearContent();
-  }
-  if (data.rows.length) dashboard.getRange(8, 1, data.rows.length, BENCHMARK_DASHBOARD_HEADERS.length).setValues(data.rows);
-  dashboard.setFrozenRows(7);
-  return `Dashboard refreshed for ${data.metrics.totalRuns} benchmark runs.`;
+  return refreshBenchmarkDashboardSnapshot_();
 }
 
 function ensureBenchmarkNotificationSheet_(ss) {
@@ -910,13 +825,23 @@ function ensureBenchmarkNotificationSheet_(ss) {
 }
 
 function recordBenchmarkCompletionNotification_(ss, summary, status) {
-  const sheet = ensureBenchmarkNotificationSheet_(ss);
-  const existing = sheet.getDataRange().getValues().slice(1).some(row =>
-    String(row[0]).trim() === summary.runId && String(row[1]).trim() === 'RUN_COMPLETED' && String(row[2]).trim() === status);
-  if (existing) return false;
-  const message = `${summary.runId} ${status}: ${summary.ac} AC, ${summary.wa} WA, ${summary.errors} errors, $${summary.cost.toFixed(6)} estimated cost.`;
-  sheet.appendRow([summary.runId, 'RUN_COMPLETED', status, message, new Date()]);
-  return true;
+  const sheet=ensureBenchmarkNotificationSheet_(ss);
+  if(sheet.getDataRange().getValues().slice(1).some(row=>String(row[0])===String(summary.runId)&&row[1]==='RUN_COMPLETED'))return false;
+  const results=ss.getSheetByName('BenchmarkResults');
+  const base='https://docs.google.com/spreadsheets/d/'+ss.getId()+'/edit';
+  const resultsURL=base+'#gid='+results.getSheetId();
+  refreshBenchmarkDashboardSnapshot_();
+  const dashboards=ss.getSheets?ss.getSheets().filter(s=>/^BenchmarkDashboard(?:_\d+)?$/.test(s.getName())):[];
+  const latest=dashboards[dashboards.length-1];
+  const dashboardURL=latest?base+'#gid='+latest.getSheetId():base;
+  const missing=summary.missingCost||0;
+  const message=summary.runId+' '+status+': '+summary.total+' items; '+summary.ready+' final verdicts; '+summary.errors+' errors. Cost '+(missing?'unknown ('+missing+' missing)':('$'+summary.cost.toFixed(6)))+'.';
+  const names=['Total Items','Completed Items','Error Count','Results URL','Dashboard URL','Items Without Cost'];
+  const columns=names.map(name=>ensureEvaluationMetadataColumn_(sheet,name));
+  const row=[summary.runId,'RUN_COMPLETED',status,message,new Date()];
+  const extra=[summary.total,summary.ready,summary.errors,resultsURL,dashboardURL,missing];
+  columns.forEach((column,i)=>{while(row.length<column)row.push('');row[column-1]=extra[i];});
+  sheet.appendRow(row);return true;
 }
 
 /** Records one in-sheet completion notification per finished benchmark run. */
@@ -948,8 +873,12 @@ function refreshBenchmarkRunStatus_(ss, runId) {
   const summary = calculateBenchmarkRunSummary_(runs[index], resultsSheet.getDataRange().getValues().slice(1));
   const status = benchmarkRunStatusFromSummary_(summary);
   runsSheet.getRange(index + 1, 5).setValue(status);
+  const costColumn = ensureEvaluationMetadataColumn_(runsSheet, 'Total Estimated Cost (USD)');
+  const missingColumn = ensureEvaluationMetadataColumn_(runsSheet, 'Items Without Cost');
+  runsSheet.getRange(index + 1, costColumn).setValue(summary.missingCost ? '' : Number(summary.cost.toFixed(9)));
+  runsSheet.getRange(index + 1, missingColumn).setValue(summary.missingCost);
   if (/^COMPLETED|^FAILED/.test(status)) {
-    runsSheet.getRange(index + 1, 7).setValue(new Date());
+    if (!runs[index][6]) runsSheet.getRange(index + 1, 7).setValue(new Date());
     recordBenchmarkCompletionNotification_(ss, summary, status);
   }
 }
@@ -967,11 +896,20 @@ function validateBenchmarkRun(runId) {
   if (!run) throw new Error(`${targetRunId} was not found in BenchmarkRuns.`);
   const items = resultsSheet.getDataRange().getValues().slice(1).filter(row => String(row[0]).trim() === targetRunId);
   if (!items.length) throw new Error(`${targetRunId} has no queued result items. Queue the run before validation.`);
+  assertBenchmarkRunFresh_(ss,targetRunId);
   const config = getConfiguredDomjudge_();
   const failures = [];
+  const seenFiles = new Set();
   items.forEach(item => {
     const problemCode = String(item[3] || '').split(' ')[0].trim();
     try {
+      const fileId=benchmarkFileId_(item[4]);
+      if(!fileId || seenFiles.has(fileId))throw new Error('Missing or duplicate flowchart File ID.');
+      seenFiles.add(fileId);
+      if(!item[5] || !item[6])throw new Error('Missing baseline evidence.');
+      const file=DriveApp.getFileById(fileId);
+      if(!['application/pdf','image/png','image/jpeg','image/webp','image/gif'].includes(file.getMimeType()))throw new Error('Unsupported input format.');
+      if(file.getSize()<=0||file.getSize()>20*1024*1024)throw new Error('Flowchart must be non-empty and below 20 MB.');
       const problemId = getBenchmarkSubmissionProblemId_(ss, problemCode);
       getDomjudgeContestForProblem_(problemId, config);
     } catch (error) {
@@ -991,38 +929,7 @@ function promptBenchmarkRunValidation() {
 
 /** Retries the first failed submission that already has generated code. */
 function retryOneBenchmarkSubmission() {
-  return withManualBenchmarkAction_(null, () => retryOneBenchmarkSubmission_());
-}
-
-function retryOneBenchmarkSubmission_() {
-  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const resultsSheet = ss.getSheetByName('BenchmarkResults');
-  const rows = resultsSheet.getDataRange().getValues();
-
-  for (let i = 1; i < rows.length; i++) {
-    const item = rows[i];
-    if (String(item[9]).trim() !== 'SUBMISSION_ERROR' || !String(item[10]).trim()) continue;
-
-    const rowNumber = i + 1;
-    const problemCode = String(item[3]).split(' ')[0].trim();
-    resultsSheet.getRange(rowNumber, 10).setValue('SUBMITTING');
-  SpreadsheetApp.flush();
-    try {
-      const code = DriveApp.getFileById(getFileIdFromUrl(item[10])).getBlob().getDataAsString();
-      const submissionId = submitToDomjudge(code, getBenchmarkSubmissionProblemId_(ss, problemCode));
-      if (!submissionId) throw new Error('DOMjudge submission failed; see event-log for the response.');
-      resultsSheet.getRange(rowNumber, 12).setValue(String(submissionId));
-      resultsSheet.getRange(rowNumber, 10).setValue('JUDGE_SUBMITTED');
-      resultsSheet.getRange(rowNumber, 18).setValue('');
-      return `${problemCode} retried as submission ${submissionId}`;
-    } catch (error) {
-      resultsSheet.getRange(rowNumber, 10).setValue('SUBMISSION_ERROR');
-      resultsSheet.getRange(rowNumber, 18).setValue(String(error.message || error));
-      throw error;
-    }
-  }
-  throw new Error('No retryable SUBMISSION_ERROR item with generated code found.');
+  return promptBenchmarkRetry();
 }
 
 /** Prompts for two run IDs, then creates a row-level comparison report. */
@@ -1032,74 +939,36 @@ function promptBenchmarkRunComparison() {
   if (first.getSelectedButton() !== ui.Button.OK) return;
   const second = ui.prompt('Benchmark comparison', 'Enter second Run ID:', ui.ButtonSet.OK_CANCEL);
   if (second.getSelectedButton() !== ui.Button.OK) return;
-  const message = buildBenchmarkRunComparisonReport(first.getResponseText(), second.getResponseText());
-  ui.alert(message);
+  try { ui.alert(buildBenchmarkRunComparisonReport(first.getResponseText(), second.getResponseText())); }
+  catch(error) {
+    if(!String(error.message).includes('Report already exists')) throw error;
+    const choice=ui.prompt('Existing comparison', 'Type Refresh or Create New. The previous report will be kept.', ui.ButtonSet.OK_CANCEL);
+    if(choice.getSelectedButton()!==ui.Button.OK)return;
+    const action=String(choice.getResponseText()).trim().toLowerCase();
+    if(!['refresh','create new'].includes(action))throw new Error('Choose Refresh or Create New.');
+    ui.alert(buildBenchmarkRunComparisonReport(first.getResponseText(),second.getResponseText(),action==='refresh'?'refresh':'new'));
+  }
 }
 
 /** Builds a report with verdict changes for any two benchmark runs. */
-function buildBenchmarkRunComparisonReport(runA, runB) {
-  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
-  const firstRun = String(runA || '').trim();
-  const secondRun = String(runB || '').trim();
-  if (!firstRun || !secondRun || firstRun === secondRun) {
-    throw new Error('Provide two different Run IDs.');
-  }
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const runsSheet = ss.getSheetByName('BenchmarkRuns');
-  const resultsSheet = ss.getSheetByName('BenchmarkResults');
-  if (!runsSheet || !resultsSheet) throw new Error('BenchmarkRuns or BenchmarkResults tab not found.');
-  const configuredRuns = runsSheet.getDataRange().getValues().slice(1);
-  const runConfigA = configuredRuns.find(row => String(row[0]).trim() === firstRun);
-  const runConfigB = configuredRuns.find(row => String(row[0]).trim() === secondRun);
-  if (!runConfigA || !runConfigB) throw new Error('Both Run IDs must exist in BenchmarkRuns.');
-  if (String(runConfigA[1]) !== String(runConfigB[1])) {
-    throw new Error('Both runs must use the same benchmark set.');
-  }
-  const resultRows = resultsSheet.getDataRange().getValues();
-  const byRun = {};
-  const itemCounts = {};
-  resultRows.slice(1).forEach(row => {
-    const id = String(row[0]).trim();
-    if (id !== firstRun && id !== secondRun) return;
-    const key = `${row[2]}|${String(row[3]).split(' ')[0]}`;
-    if (!byRun[id]) byRun[id] = {};
-    itemCounts[`${id}::${key}`] = (itemCounts[`${id}::${key}`] || 0) + 1;
-    byRun[id][key] = row;
-  });
-  if (!Object.keys(byRun[firstRun] || {}).length || !Object.keys(byRun[secondRun] || {}).length) {
-    throw new Error('Both Run IDs must have rows in BenchmarkResults.');
-  }
+function buildBenchmarkRunComparisonReport(runA, runB, existingAction) {
+  return createBenchmarkComparisonReport_(runA, runB, existingAction);
+}
 
-  const setsA = [...new Set(Object.values(byRun[firstRun]).map(row => String(row[1])))];
-  const setsB = [...new Set(Object.values(byRun[secondRun]).map(row => String(row[1])))];
-  if (setsA.length !== 1 || setsB.length !== 1 || setsA[0] !== setsB[0]) {
-    throw new Error('Both runs must use the same benchmark set.');
-  }
-  const keys = [...new Set([...Object.keys(byRun[firstRun]), ...Object.keys(byRun[secondRun])])].sort();
-  const duplicates = Object.keys(itemCounts)
-    .filter(key => itemCounts[key] > 1)
-    .map(key => key.replace('::', ': '));
-  if (duplicates.length) throw new Error(`Duplicate benchmark items found; comparison was not created: ${duplicates.join(', ')}`);
-  const rows = [[
-    'Run A', 'Run B', 'Item Row', 'Problem ID', 'Verdict A', 'Verdict B', 'Comparison', 'Review Needed'
-  ]];
-  keys.forEach(key => {
-    const a = byRun[firstRun][key] || [];
-    const b = byRun[secondRun][key] || [];
-    const verdictA = String(a[12] || 'PENDING');
-    const verdictB = String(b[12] || 'PENDING');
-    let comparison = 'PENDING';
-    if (verdictA !== 'PENDING' && verdictB !== 'PENDING') {
-      comparison = verdictA === verdictB ? 'SAME_VERDICT' : `${verdictA}→${verdictB}`;
-    }
-    const review = comparison === 'PENDING' ? 'Yes — verdict is not ready in both runs' : '';
-    rows.push([firstRun, secondRun, a[2] || b[2] || '', a[3] || b[3] || '', verdictA, verdictB, comparison, review]);
+/** Reconcile stale parent records from saved child states; no external requests. */
+function reconcileBenchmarkRunStatuses() {
+  return withBenchmarkLock_(() => {
+    const ss = SpreadsheetApp.openById(getBenchmarkSpreadsheetId_());
+    const runs = ss.getSheetByName('BenchmarkRuns');
+    if (!runs) throw new Error('BenchmarkRuns tab is missing.');
+    const ids = runs.getDataRange().getValues().slice(1).map(row => String(row[0] || '').trim()).filter(Boolean);
+    ids.forEach(id => refreshBenchmarkRunStatus_(ss, id));
+    return ids.length + ' parent statuses reconciled from saved results. No submissions were made.';
   });
+}
 
-  const reportName = `BenchmarkComparison_${firstRun}_${secondRun}`.replace(/[^a-zA-Z0-9_-]/g, '_');
-  if (ss.getSheetByName(reportName)) throw new Error('This comparison report already exists; existing report was not changed.');
-  const report = ss.insertSheet(reportName);
-  report.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
-  report.setFrozenRows(1);
-  return `${reportName} created for ${firstRun} and ${secondRun}.`;
+/** Summary/notification failures must not turn a saved submission into a retryable failure. */
+function refreshBenchmarkRunSafely_(ss, runId) {
+  try { refreshBenchmarkRunStatus_(ss, runId); }
+  catch (error) { console.warn('Parent summary refresh failed for ' + runId + ': ' + String(error.message || error)); }
 }

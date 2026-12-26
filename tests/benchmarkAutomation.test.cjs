@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 function automation() {
-  const rows = [[], ['RUN-001'], ['RUN-001'], ['RUN-002']];
+  const rows = [Array.from({length:19},(_,i)=>'Column '+i), ['RUN-001'], ['RUN-001'], ['RUN-002']];
   rows.slice(1).forEach(row => { row[9] = 'QUEUED'; });
   const sheet = {
     getDataRange: () => ({getValues: () => rows.map(row => row.slice())}),
@@ -41,6 +41,8 @@ function automation() {
       deleteTrigger: trigger => triggers.splice(triggers.indexOf(trigger), 1)
     },
     validateBenchmarkRun: id => calls.push(['validate', id]),
+    assertBenchmarkRunFresh_: ()=>true,
+    recordBenchmarkRuntimeIssue_: (_,id,reason)=>calls.push(['runtime-review',id,reason]),
     generateOneBenchmarkItem_: id => {
       calls.push(['generate', id]);
       rows.find(row => row[0] === id && row[9] === 'QUEUED')[9] = 'GENERATED';
@@ -58,6 +60,7 @@ function automation() {
     refreshBenchmarkRunStatus_: (_, id) => calls.push(['status', id]),
     refreshBenchmarkDashboard: () => calls.push(['dashboard'])
   });
+  vm.runInContext(fs.readFileSync('evaluationProvider.js', 'utf8'), context);
   vm.runInContext(fs.readFileSync('benchmarkAutomation.js', 'utf8'), context);
   return {context, rows, calls, props, alerts, triggers};
 }
@@ -99,17 +102,51 @@ test('stop and resume leaves ambiguous submissions for review instead of submitt
   assert.equal(triggers.length, 0);
 });
 
-test('a verdict timeout preserves the existing submission for review and ends the trigger', () => {
-  const {context, rows, calls, props, triggers} = automation();
-  rows[1][9] = 'JUDGE_SUBMITTED';
-  rows[1][11] = 'pending-submission';
-  rows[2][9] = 'VERDICT_READY';
+test('per-item timeout polls once, preserves submission and ends only that item', () => {
+  const {context, rows, calls, triggers} = automation();
+  rows[0] = ['','','','','','','','','','','','','','','','','','','','Poll Started At'];
+  rows[1][9]='JUDGE_SUBMITTED';rows[1][11]='pending-submission';rows[1][19]=new Date(Date.now()-3*60*60*1000);
+  rows[2][9]='VERDICT_READY';context.pollOneBenchmarkVerdict_=()=>calls.push(['poll']);
   context.startBenchmarkAutomation_('RUN-001');
-  const key = 'BENCHMARK_AUTOMATION';
-  props.set(key, JSON.stringify({...JSON.parse(props.get(key)), pollStartedAt: Date.now() - 3 * 60 * 60 * 1000}));
-  context.benchmarkAutomationTick({triggerUid: triggers[0].getUniqueId()});
-  assert.equal(rows[1][9], 'VERDICT_TIMEOUT_ERROR');
-  assert.equal(rows[1][11], 'pending-submission');
-  assert.equal(calls.some(call => call[0] === 'submit' || call[0] === 'poll'), false);
-  assert.equal(triggers.length, 0);
+  context.benchmarkAutomationTick({triggerUid:triggers[0].getUniqueId()});
+  assert.equal(rows[1][9],'VERDICT_TIMEOUT_ERROR');assert.equal(rows[1][11],'pending-submission');
+  assert.equal(calls.filter(c=>c[0]==='poll').length,1);assert.equal(triggers.length,0);
 });
+
+test('150 immediately available verdicts all complete despite more than two hours of scheduler time',()=>{
+ const {context,rows,triggers}=automation();rows.splice(0,rows.length,Array.from({length:19},(_,i)=>'Column '+i),...Array.from({length:150},()=>{const r=['RUN-001'];r[9]='JUDGE_SUBMITTED';return r;}));
+ let clock=1000;const NativeDate=Date;class ClockDate extends NativeDate {static now(){return clock;}}context.Date=ClockDate;
+ context.pollOneBenchmarkVerdict_=(_,row)=>{rows[row-1][9]='VERDICT_READY';};
+ context.startBenchmarkAutomation_('RUN-001');const event={triggerUid:triggers[0].getUniqueId()};
+ for(let i=0;i<151;i++){context.benchmarkAutomationTick(event);clock+=60000;}
+ assert.equal(rows.slice(1).filter(r=>r[9]==='VERDICT_READY').length,150);assert.equal(triggers.length,0);
+});
+
+test('an available verdict is collected even after that item polling deadline',()=>{
+ const {context,rows,triggers}=automation();rows[0]=Array(20).fill('');rows[0][19]='Poll Started At';rows[1][9]='JUDGE_SUBMITTED';rows[1][19]=new Date(Date.now()-3*60*60*1000);rows[2][9]='VERDICT_READY';
+ context.pollOneBenchmarkVerdict_=(_,row)=>{rows[row-1][9]='VERDICT_READY';};context.startBenchmarkAutomation_('RUN-001');context.benchmarkAutomationTick({triggerUid:triggers[0].getUniqueId()});assert.equal(rows[1][9],'VERDICT_READY');
+});
+
+test('automation uses the configured spreadsheet resolver for start and scheduled work', () => {
+  const {context, triggers} = automation();
+  const original = context.SpreadsheetApp.openById;
+  const opened = [];
+  context.getBenchmarkSpreadsheetId_ = () => 'configured-copy';
+  context.SpreadsheetApp.openById = id => { opened.push(id); return original(id); };
+  context.startBenchmarkAutomation_('RUN-001');
+  context.benchmarkAutomationTick({triggerUid: triggers[0].getUniqueId()});
+  assert.deepEqual(opened, ['configured-copy', 'configured-copy']);
+});
+
+test('automatic timer pins the bound spreadsheet without replacing an explicit destination', () => {
+  const {context, props} = automation();
+  context.SpreadsheetApp.getActiveSpreadsheet = () => ({getId: () => 'bound-copy'});
+  context.startBenchmarkAutomation_('RUN-001');
+  assert.equal(props.get('BENCHMARK_SPREADSHEET_ID'), 'bound-copy');
+  context.stopAutomaticBenchmarkFromMenu();
+  props.set('BENCHMARK_SPREADSHEET_ID', 'explicit-copy');
+  context.startBenchmarkAutomation_('RUN-001');
+  assert.equal(props.get('BENCHMARK_SPREADSHEET_ID'), 'explicit-copy');
+});
+
+test('a legacy active worker without receipts pauses without rewriting its items',()=>{const {context,rows,calls,triggers}=automation();context.startBenchmarkAutomation_('RUN-001');context.assertBenchmarkRunFresh_=()=>{throw new Error('Legacy run lacks receipts');};context.benchmarkAutomationTick({triggerUid:triggers[0].getUniqueId()});assert.equal(rows[1][9],'QUEUED');assert.equal(calls.some(c=>c[0]==='generate'||c[0]==='submit'),false);assert.equal(calls.some(c=>c[0]==='runtime-review'),true);assert.equal(triggers.length,0);});

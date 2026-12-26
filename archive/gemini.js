@@ -144,20 +144,7 @@ function createGeminiTextPayload(promptText, temperature) {
  * @returns {Object|null} Processed Gemini response or null if error
  */
 function processGeminiImageRequest(fileId, promptText, temperature) {
-  // Get file info from Drive
-  const fileInfo = getDriveFileInfo(fileId);
-  if (!fileInfo) {
-    logEvent("Failed to get file info for fileId: " + fileId, getConfig().logLevelError);
-    return null;
-  }
-  
-  // Encode file to base64
-  const fileBase64 = Utilities.base64Encode(fileInfo.fileBytes);
-  
-  // Make the request using base function
-  return makeGeminiContentRequest(
-    createGeminiImagePayload(fileInfo.mimeType, fileBase64, promptText, temperature)
-  );
+  return processEvaluationRequest_(fileId, promptText, getEvaluationSettings_());
 }
 
 /**

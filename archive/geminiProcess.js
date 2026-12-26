@@ -25,10 +25,9 @@ function processFlowchartWithGemini(sheet, data, rowIndex) {
   setCellValueByColumnName(sheet, realRow, getConfig().ImageMimeTypeColumnName, mimeType);
   
   // Process with Gemini using our centralized image processing function
-  const gemResult = processGeminiImageRequest(
+  const gemResult = processEvaluationRow_(sheet, data, rowIndex,
     submissionData.fileId, 
-    getPrompt(), 
-    getConfig().geminiTemperature
+    getPrompt()
   );
   
   if (!gemResult) {
@@ -130,6 +129,10 @@ function saveGeneratedCode(code, email, problemId, timestamp) {
 function saveGeminiMetadata(sheet, row, codeFileUrl, timestamp, metadata) {
   // Create basic metadata object
   const allMetadata = createBasicMetadata(codeFileUrl, timestamp);
+  if (metadata && metadata.requestedModel) {
+    allMetadata[getConfig().ModelUsedColumnName] = metadata.requestedModel;
+    sheet.getRange(row, ensureEvaluationMetadataColumn_(sheet, "Provider")).setValue(metadata.provider);
+  }
   
   // Add detailed Gemini API response metadata if available
   if (metadata) {

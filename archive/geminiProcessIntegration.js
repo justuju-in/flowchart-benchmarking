@@ -59,6 +59,7 @@ function processItemsIndividually(sheet, data, rowIndices) {
         failureCount++;
       }
     } catch (error) {
+      recordEvaluationItemError_(sheet, rowIndex + 1, error.message);
       logEvent(`Error processing row ${rowIndex + 1}: ${error.message}`, getConfig().logLevelError);
       failureCount++;
     }

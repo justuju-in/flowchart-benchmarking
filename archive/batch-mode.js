@@ -17,6 +17,7 @@ function pollAndIngestLatestBatch() {
 // Main entry point for enqueueing rows for batch processing
 function enqueueGeminiBatchFromSheet(maxRows) {
   const cfg = getConfig();
+  if (cfg.evaluationProvider !== "gemini") throw new Error("Gemini batch mode is not enabled for the selected provider. Use the individual evaluation pipeline.");
   const apiKey = PropertiesService.getScriptProperties().getProperty(cfg.geminiApiKeyProperty);
   console.log("enqueueGeminiBatchFromSheet: config", cfg);
   console.log("enqueueGeminiBatchFromSheet: apiKey", apiKey);
