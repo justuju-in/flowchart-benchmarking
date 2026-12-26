@@ -130,3 +130,16 @@ test('failed recovery keeps the cursor before the affected response and never fa
  assert.throws(()=>ctx.reconcileEvaluationFormResponses_(source,[shared,personal]),/tab link/);
  assert.equal(properties.EVALUATION_RESPONSE_CURSOR,'1');assert.equal(shared.rows.length,1);assert.equal(personal.rows.length,1);
 });
+
+test('legacy form-model configuration is preserved and the shared model setting takes precedence', () => {
+  const {ctx,source,personal,properties}=env();
+  properties.FORM_EVALUATION_GEMINI_MODEL='legacy-flash';
+  assert.equal(ctx.getConfig().geminiModel,'legacy-flash');
+  assert.equal(ctx.getConfig().IsBatchMode,false);
+  ctx.EVALUATION_CONTEXT_={source,sheet:personal};
+  assert.equal(ctx.getConfig().geminiModel,'legacy-flash');
+  properties.GEMINI_MODEL='shared-flash';
+  assert.equal(ctx.getConfig().geminiModel,'shared-flash');
+  ctx.EVALUATION_CONTEXT_=null;
+  assert.equal(ctx.getConfig().geminiModel,'shared-flash');
+});

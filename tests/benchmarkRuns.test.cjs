@@ -184,3 +184,26 @@ test('queues a larger sample and a full set while preserving the fixed pilot', (
     assert.equal(queued.at(-1)[3], 'FCP' + String(expected).padStart(3, '0'));
   }
 });
+
+test('run creation and queueing use the configured copied workbook', () => {
+  const {context, tabs} = environment();
+  const open = context.SpreadsheetApp.openById;
+  const opened = [];
+  context.PropertiesService = {getScriptProperties: () => ({getProperty: name => name === 'BENCHMARK_SPREADSHEET_ID' ? 'configured-copy' : ''})};
+  context.SpreadsheetApp.getActiveSpreadsheet = () => ({getId: () => 'another-bound-workbook'});
+  context.SpreadsheetApp.openById = id => { opened.push(id); return open(id); };
+  context.createConfiguredBenchmarkRun('BenchmarkSetA', 'model', 'medium', 1);
+  context.queueBenchmarkRun();
+  assert.deepEqual(opened, ['configured-copy', 'configured-copy']);
+  assert.equal(tabs.BenchmarkResults.rows.length, 2);
+});
+
+test('unconfigured copied workbook is used instead of the historical default', () => {
+  const {context} = environment();
+  const open = context.SpreadsheetApp.openById;
+  const opened = [];
+  context.SpreadsheetApp.getActiveSpreadsheet = () => ({getId: () => 'bound-copy'});
+  context.SpreadsheetApp.openById = id => { opened.push(id); return open(id); };
+  context.createConfiguredBenchmarkRun('BenchmarkSetA', 'model', 'medium', 1);
+  assert.deepEqual(opened, ['bound-copy']);
+});

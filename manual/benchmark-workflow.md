@@ -47,3 +47,21 @@ After installing this branch in the TEST spreadsheet's bound Apps Script project
 1. In the TEST Form, submit one flowchart. To compare against an older result, use the same problem and image.
 2. In **EvaluationSubmissions**, locate the new response by upload time and image. Verify **Model Used** is `gemini-3.8-flash`, then check **Code File URL**, **Submission ID**, and **Verdict**. **Model Version** records the version returned by Gemini when it is available.
 3. Open the submitter’s filtered results tab, if one is configured, to see the same status and verdict. Older completed rows retain their recorded model and verdict.
+
+## Integration provenance and copied spreadsheets
+
+The integrated source retains the existing personal routing, recovery, manual
+review and CSV features while including the staging Flash configuration and
+Shanti's benchmark branches. `GEMINI_MODEL` takes precedence over the legacy
+`FORM_EVALUATION_GEMINI_MODEL` property when both are present.
+
+Benchmark actions resolve their spreadsheet from `BENCHMARK_SPREADSHEET_ID`,
+then the active bound workbook, then the existing default. Automatic processing
+pins the bound workbook before creating its timer so later executions can use
+that same destination without a visible UI. Review and export actions use the
+same resolver.
+
+The copied-spreadsheet resolver and automation pinning were recovered from a
+read-only Apps Script snapshot verified on 25 December 2026. A fresh read on
+26 December was blocked by Google reauthentication. This Git integration does
+not deploy code, install triggers or run Gemini/DOMjudge operations.

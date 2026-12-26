@@ -2,11 +2,33 @@ const BENCHMARK_PILOT_TAB = 'BenchmarkPilotV1';
 const BENCHMARK_PILOT_SIZE = 5;
 const BENCHMARK_SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
 
+/** Lets each copied, bound Apps Script use its own benchmark spreadsheet. */
+function getBenchmarkSpreadsheetId_() {
+  const configured = typeof PropertiesService !== 'undefined'
+    ? PropertiesService.getScriptProperties().getProperty('BENCHMARK_SPREADSHEET_ID')
+    : '';
+  if (configured) return configured;
+  const active = SpreadsheetApp.getActiveSpreadsheet
+    ? SpreadsheetApp.getActiveSpreadsheet()
+    : null;
+  return active ? active.getId() : BENCHMARK_SPREADSHEET_ID;
+}
+
+/** One-time setup for a copied benchmark Apps Script project. */
+function configureBenchmarkSpreadsheet(spreadsheetId) {
+  const value = String(spreadsheetId || '').trim();
+  if (!/^[A-Za-z0-9_-]{20,}$/.test(value)) {
+    throw new Error('Provide a valid Google Sheets spreadsheet ID.');
+  }
+  PropertiesService.getScriptProperties().setProperty('BENCHMARK_SPREADSHEET_ID', value);
+  return `Benchmark spreadsheet configured: ${value}`;
+}
+
 function createFixedBenchmarkPilot() {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    const ss = SpreadsheetApp.openById(BENCHMARK_SPREADSHEET_ID);
+    const ss = SpreadsheetApp.openById(getBenchmarkSpreadsheetId_());
     const existing = ss.getSheetByName(BENCHMARK_PILOT_TAB);
     if (existing && existing.getLastRow()) {
       return BENCHMARK_PILOT_TAB + ' already exists. Select it when starting a benchmark run.';
@@ -70,7 +92,7 @@ function createConfiguredBenchmarkRun(setName, model, reasoningLevel, sampleSize
   if (!MODEL || !REASONING_LEVEL) {
     throw new Error('Model and reasoning level are required.');
   }
-  const ss = SpreadsheetApp.openById(BENCHMARK_SPREADSHEET_ID);
+  const ss = SpreadsheetApp.openById(getBenchmarkSpreadsheetId_());
   const setSheet = ss.getSheetByName(SET_NAME);
   const runsSheet = ss.getSheetByName('BenchmarkRuns');
 
@@ -153,7 +175,7 @@ function ensureBenchmarkResultsCostColumn_(ss) {
 
 /** Add review fields without changing existing result columns or review data. */
 function addBenchmarkReviewFields() {
-  const ss = SpreadsheetApp.openById('1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4');
+  const ss = SpreadsheetApp.openById(getBenchmarkSpreadsheetId_());
   const sheet = ss.getSheetByName('BenchmarkResults');
   if (!sheet) throw new Error('BenchmarkResults tab not found.');
   const required = ['Reviewer', 'Review Comment', 'Review Decision', 'Review Reason'];
@@ -202,7 +224,7 @@ function buildBenchmarkDashboardRows_(runs, results) {
 }
 
 function createBenchmarkDashboardSnapshot() {
-  const ss = SpreadsheetApp.openById('1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4');
+  const ss = SpreadsheetApp.openById(getBenchmarkSpreadsheetId_());
   const runs = ss.getSheetByName('BenchmarkRuns');
   const results = ss.getSheetByName('BenchmarkResults');
   if (!runs || !results) throw new Error('BenchmarkRuns or BenchmarkResults tab not found.');
@@ -254,7 +276,7 @@ function getBenchmarkEstimatedCost_(ss, model, usage) {
   return Number(((inputTokens * inputRate + outputTokens * outputRate) / 1000000).toFixed(9));
 }
 function queueBenchmarkRun() {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
 
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const runsSheet = ss.getSheetByName('BenchmarkRuns');
@@ -441,7 +463,7 @@ function processOneBenchmarkItem() {
 }
 
 function processOneBenchmarkItem_() {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
 
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const resultsSheet = ss.getSheetByName('BenchmarkResults');
@@ -552,7 +574,7 @@ function generateOneBenchmarkItem(targetRunId) {
 }
 
 function generateOneBenchmarkItem_(targetRunId) {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
 
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const resultsSheet = ss.getSheetByName('BenchmarkResults');
@@ -656,7 +678,7 @@ function submitOneBenchmarkItem(targetRunId) {
 }
 
 function submitOneBenchmarkItem_(targetRunId) {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
 
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const resultsSheet = ss.getSheetByName('BenchmarkResults');
@@ -721,7 +743,7 @@ function pollOneBenchmarkVerdict(targetRunId) {
 }
 
 function pollOneBenchmarkVerdict_(targetRunId, targetRow) {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const resultsSheet = ss.getSheetByName('BenchmarkResults');
   const rows = resultsSheet.getDataRange().getValues();
@@ -886,7 +908,7 @@ function ensureBenchmarkRunSummarySheet_(ss) {
 
 /** Rebuilds the summary sheet from BenchmarkRuns and BenchmarkResults. */
 function refreshBenchmarkRunSummary() {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const runsSheet = ss.getSheetByName('BenchmarkRuns');
   const resultsSheet = ss.getSheetByName('BenchmarkResults');
@@ -914,7 +936,7 @@ function ensureBenchmarkDashboardSheet_(ss) {
 
 /** Rebuilds a readable overview of all benchmark runs. */
 function refreshBenchmarkDashboard() {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const runsSheet = ss.getSheetByName('BenchmarkRuns');
   const resultsSheet = ss.getSheetByName('BenchmarkResults');
@@ -962,7 +984,7 @@ function recordBenchmarkCompletionNotification_(ss, summary, status) {
 
 /** Records one in-sheet completion notification per finished benchmark run. */
 function recordBenchmarkCompletionNotifications() {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const runsSheet = ss.getSheetByName('BenchmarkRuns');
   const resultsSheet = ss.getSheetByName('BenchmarkResults');
@@ -997,7 +1019,7 @@ function refreshBenchmarkRunStatus_(ss, runId) {
 
 /** Validates a run's selected data and every FCP-to-DOMjudge mapping without submitting code. */
 function validateBenchmarkRun(runId) {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
   const targetRunId = String(runId || '').trim();
   if (!targetRunId) throw new Error('Run ID is required.');
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
@@ -1036,7 +1058,7 @@ function retryOneBenchmarkSubmission() {
 }
 
 function retryOneBenchmarkSubmission_() {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const resultsSheet = ss.getSheetByName('BenchmarkResults');
   const rows = resultsSheet.getDataRange().getValues();
@@ -1079,7 +1101,7 @@ function promptBenchmarkRunComparison() {
 
 /** Builds a report with verdict changes for any two benchmark runs. */
 function buildBenchmarkRunComparisonReport(runA, runB) {
-  const SPREADSHEET_ID = '1U-FahEyZvmMa5Y2uaLmoBUDL-q-Zqp14ss2fYqFwWU4';
+  const SPREADSHEET_ID = getBenchmarkSpreadsheetId_();
   const firstRun = String(runA || '').trim();
   const secondRun = String(runB || '').trim();
   if (!firstRun || !secondRun || firstRun === secondRun) {

@@ -2,6 +2,8 @@
 
 All new form submissions use the shared Gemini default, `gemini-3.8-flash`.
 `GEMINI_MODEL` in Script Properties can change the model for the whole project.
+The existing `FORM_EVALUATION_GEMINI_MODEL` setting remains supported when
+`GEMINI_MODEL` is absent; the shared `GEMINI_MODEL` setting takes precedence.
 The same setting applies to shared and personal results. Saved benchmark runs
 keep the model originally selected for that run; new runs default to this setting.
 

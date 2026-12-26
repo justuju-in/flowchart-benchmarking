@@ -113,3 +113,25 @@ test('a verdict timeout preserves the existing submission for review and ends th
   assert.equal(calls.some(call => call[0] === 'submit' || call[0] === 'poll'), false);
   assert.equal(triggers.length, 0);
 });
+
+test('automation uses the configured spreadsheet resolver for start and scheduled work', () => {
+  const {context, triggers} = automation();
+  const original = context.SpreadsheetApp.openById;
+  const opened = [];
+  context.getBenchmarkSpreadsheetId_ = () => 'configured-copy';
+  context.SpreadsheetApp.openById = id => { opened.push(id); return original(id); };
+  context.startBenchmarkAutomation_('RUN-001');
+  context.benchmarkAutomationTick({triggerUid: triggers[0].getUniqueId()});
+  assert.deepEqual(opened, ['configured-copy', 'configured-copy']);
+});
+
+test('automatic timer pins the bound spreadsheet without replacing an explicit destination', () => {
+  const {context, props} = automation();
+  context.SpreadsheetApp.getActiveSpreadsheet = () => ({getId: () => 'bound-copy'});
+  context.startBenchmarkAutomation_('RUN-001');
+  assert.equal(props.get('BENCHMARK_SPREADSHEET_ID'), 'bound-copy');
+  context.stopAutomaticBenchmarkFromMenu();
+  props.set('BENCHMARK_SPREADSHEET_ID', 'explicit-copy');
+  context.startBenchmarkAutomation_('RUN-001');
+  assert.equal(props.get('BENCHMARK_SPREADSHEET_ID'), 'explicit-copy');
+});

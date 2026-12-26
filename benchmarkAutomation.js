@@ -1,6 +1,12 @@
 const BENCHMARK_AUTOMATION_PROPERTY = 'BENCHMARK_AUTOMATION';
 const BENCHMARK_VERDICT_WAIT_MS = 2 * 60 * 60 * 1000;
 
+function benchmarkAutomationSpreadsheetId_() {
+  return typeof getBenchmarkSpreadsheetId_ === 'function'
+    ? getBenchmarkSpreadsheetId_()
+    : BENCHMARK_SPREADSHEET_ID;
+}
+
 function withBenchmarkLock_(action) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -48,10 +54,18 @@ function stopAutomaticBenchmarkFromMenu() {
 function startBenchmarkAutomation_(runId) {
   return withBenchmarkLock_(() => {
     const properties = PropertiesService.getScriptProperties();
+    // A menu action runs in the bound spreadsheet, so pin that spreadsheet
+    // before creating the time-based trigger (which has no active UI).
+    const activeSpreadsheet = SpreadsheetApp.getActiveSpreadsheet
+      ? SpreadsheetApp.getActiveSpreadsheet()
+      : null;
+    if (activeSpreadsheet && !properties.getProperty('BENCHMARK_SPREADSHEET_ID')) {
+      properties.setProperty('BENCHMARK_SPREADSHEET_ID', activeSpreadsheet.getId());
+    }
     const active = benchmarkAutomationState_(properties);
     if (active) throw new Error(active.runId + ' is already processing automatically.');
 
-    const ss = SpreadsheetApp.openById(BENCHMARK_SPREADSHEET_ID);
+    const ss = SpreadsheetApp.openById(benchmarkAutomationSpreadsheetId_());
     const items = benchmarkAutomationItems_(ss.getSheetByName('BenchmarkResults'), runId);
     if (!items.some(item => isBenchmarkAutomationPending_(item.status))) {
       throw new Error(runId + ' has no pending items. Create and queue the run first.');
@@ -110,7 +124,7 @@ function benchmarkAutomationTick(event) {
       return;
     }
 
-    const ss = SpreadsheetApp.openById(BENCHMARK_SPREADSHEET_ID);
+    const ss = SpreadsheetApp.openById(benchmarkAutomationSpreadsheetId_());
     const sheet = ss.getSheetByName('BenchmarkResults');
     const items = benchmarkAutomationItems_(sheet, active.runId);
     const interrupted = items.filter(item => /^(GENERATING|SUBMITTING)$/.test(item.status));
@@ -134,7 +148,7 @@ function benchmarkAutomationTick(event) {
 
     const pending = items.filter(item => item.status === 'JUDGE_SUBMITTED');
     if (pending.length) {
-      active.pollStartedAt ||= Date.now();
+      if (!active.pollStartedAt) active.pollStartedAt = Date.now();
       if (Date.now() - active.pollStartedAt < BENCHMARK_VERDICT_WAIT_MS) {
         const item = pending.find(candidate => candidate.row > (active.lastPolledRow || 0)) || pending[0];
         active.lastPolledRow = item.row;
