@@ -62,7 +62,6 @@ This bound Google Apps Script turns uploaded flowcharts into Python code, saves 
 | `DOMJUDGE_ADMIN_USERNAME`, `DOMJUDGE_ADMIN_PASSWORD` | Optional separate polling credentials. |
 | `DOMJUDGE_TEAM_ID`, `DOMJUDGE_LANGUAGE_ID` | Existing contest/team/language setup, normally Python 3. |
 | `DOMJUDGE_PROBLEM_ID_FORMAT` | Use the verified public FCP identifier setting for Oldjudge, not an assumed numeric Meta ID. |
-| `BENCHMARK_SET_A_POLICY` | Explicit team-approved `25x8` or `40x5` policy. Dataset rows are not rearranged automatically. |
 | `BENCHMARK_SET_B_SOURCES` | Optional explicit JSON source list: spreadsheet ID, exact source tab name, and optional reference tab for numeric-to-FCP mapping. |
 | `BENCHMARK_PRICING_TIER` | Approved pricing tier; default `standard`. |
 
@@ -72,7 +71,8 @@ Keys and provider choice are separate. Adding a key does not deploy code or chan
 
 - `BenchmarkPilotV1` contains 5–10 saved files and always runs in full.
 - `BenchmarkSetA` and `BenchmarkSetB` also run in full. There is no arbitrary sampling control.
-- Before full Set A, explicitly agree the policy and approve actual file logic and expected verdicts. Source-row matching is not human logic review.
+- Set A/Set B have no required total size or per-problem quota. No size-policy property is required; legacy `BENCHMARK_SET_A_POLICY` values are ignored. A comparison cycle uses the same approved selection in both runs.
+- Before full Set A/Set B, approve actual file logic and expected verdicts. Source-row matching is not human logic review.
 - **Prepare dataset review worksheet** creates pending review rows. It does not fill expected verdicts or invent approvals.
 - Set B candidate import keeps source tab/row, issue, RCA and debugging notes. Only named, reviewed, approved candidates can be appended to fixed Set B. Existing core rows are retained.
 - Every new run saves its dataset hash, immutable file IDs, prompt text/hash/version, mapping version, provider/model/reasoning and judge context. Queueing uses this receipt, not whatever rows the source tab contains later.
