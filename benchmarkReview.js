@@ -1,16 +1,24 @@
 /** Candidate intake is separate from approved fixed Set B; no automatic inclusion. */
 function buildBenchmarkSetBCandidates_(source, values, referenceByFile) {
   const headers=(values[0]||[]).map(v=>String(v).trim().toLowerCase());
-  const aliases={file:['flowchart','flowchart url','image_url'],problem:['fcp code','problem_id','problem id','f_id'],issue:['issue_reported','issue reason','review comment'],rca:['rca'],status:['debugging_status','debugging status'],comments:['debugging_comments','debugging comments']};
+  const aliases={file:['flowchart','flowchart url','image_url','url'],problem:['fcp code','problem_id','problem id','f_id'],issue:['issue_reported','issue reason','review comment','june 16 comments','guideline violation comments','june 18 comments','wa analysis - wrong logic','details-of-guidelines-violation','flowchart to code','prod_run_fc_to_code','type of guidelines-violations','comments'],rca:['rca'],status:['debugging_status','debugging status'],comments:['debugging_comments','debugging comments']};
   const column=name=>{for(const alias of aliases[name]){const i=headers.indexOf(alias);if(i>=0)return i;}return -1;};
   for(const name of ['file','problem','issue'])if(column(name)<0)throw new Error(source.sheetName+' is missing a mapped '+name+' column.');
   const text=(row,name)=>column(name)<0?'':String(row[column(name)]||'').trim();
+  // Boolean flags and verdict labels alone do not document a disputed case.
+  const issueText=row=>aliases.issue.reduce((result,alias)=>{
+    const i=headers.indexOf(alias),value=i<0?'':String(row[i]||'').trim();
+    if(!value||/^(true|false|yes|no|y|n|ok|ac|wa|rte|tle|ce|mle|ole|pe)$/i.test(value))return result;
+    return benchmarkAppendUniqueText_(result,alias+': '+value);
+  },'');
   const candidates=new Map();
   values.slice(1).forEach((row,index)=>{
-    const url=text(row,'file'),file=benchmarkFileId_(url),issue=text(row,'issue');
+    const url=text(row,'file'),file=benchmarkFileId_(url),issue=issueText(row);
     if(!issue)return;
     if(!file||!issue)throw new Error(source.sheetName+' row '+(index+2)+' needs a valid file URL and documented issue.');
-    const code=benchmarkRunProblemCode_(text(row,'problem'))||String((referenceByFile||{})[file]||'');
+    const directCode=benchmarkRunProblemCode_(text(row,'problem')),referenceCode=String((referenceByFile||{})[file]||'');
+    if(directCode&&referenceCode&&directCode!==referenceCode)throw new Error(source.sheetName+' row '+(index+2)+' conflicts with its verified file mapping.');
+    const code=directCode||referenceCode;
     if(!code)throw new Error(source.sheetName+' row '+(index+2)+' has no verified FCP mapping.');
     const key=file+'|'+code;
     const candidate={sourceSpreadsheet:source.spreadsheetId,sourceTab:source.sheetName,sourceRow:index+2,code:code,url:url,file:file,issue:issue,rca:text(row,'rca'),debuggingStatus:text(row,'status'),comments:text(row,'comments')};
