@@ -168,6 +168,12 @@ function processItemsIndividually(sheet, data, rowIndices) {
  */
 function processFlowchartWithGemini(sheet, data, rowIndex) {
   const realRow = rowIndex + 1; // 1-indexed for actual sheet operations
+  const requestColumn=data[0].indexOf('Evaluation Request ID');
+  if(requestColumn>=0&&data[rowIndex][requestColumn]){
+    setCellValueByColumnName(sheet,realRow,getConfig().StatusColumnName,'GENERATING');
+    sheet.getRange(realRow,ensureEvaluationMetadataColumn_(sheet,'Evaluation Started At')).setValue(new Date());
+    SpreadsheetApp.flush();
+  }
   
   // Extract necessary data
   const submissionData = extractSubmissionData(sheet, data, rowIndex);

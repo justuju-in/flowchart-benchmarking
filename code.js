@@ -2,6 +2,9 @@
 const FC_HEADERS = ['Run ID','Source row','Problem','Image snapshot','Image SHA256','Prompt SHA256','Model','State','Code URL','Code SHA256','Raw response URL','Model version','Prompt tokens','Output tokens','Thought tokens','Total tokens','API ms','Estimated USD','Pricing date','DOMjudge submission','Submitted at','Verdict','Error','Created at','Pricing basis JSON'];
 
 function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Flowchart Evaluation')
+    .addItem('Choose model for selected flowchart', 'openSelectedFlowchartModelChoice')
+    .addToUi();
   SpreadsheetApp.getUi().createMenu('Model Comparison')
     .addItem('Create fixed Set B', 'createBenchmarkSetB')
     .addSeparator()

@@ -14,19 +14,30 @@
  * @param {string} submissionId - The ID of the submission to check.
  * @returns {string|null} The verdict if available, or null if still pending.
  */
-function pollJudgement(submissionId, problemId) {
+function pollJudgement(submissionId, problemId, saved) {
   const config = getConfiguredDomjudge_();
   let contestId;
-  try {
-    contestId = getDomjudgeContestForProblem_(problemId, config);
-  } catch (error) {
-    logEvent("DomJudge contest routing error while polling: " + error.message, getConfig().logLevelError);
-    return null;
+  if (saved) {
+    // Credentials come only from the trusted current configuration. Never send
+    // them to a URL taken from a result cell or follow a redirect to a new host.
+    if (!saved.judge || saved.judge !== config.domjudgeApiUrl ||
+        !getDomjudgeContestIds_(config).includes(saved.contest) ||
+        saved.problem !== String(problemId) || saved.submission !== String(submissionId)) {
+      throw new Error('Original DOMjudge route cannot be verified. Restore the original judge and contest.');
+    }
+    contestId = saved.contest;
+  } else {
+    try {
+      contestId = getDomjudgeContestForProblem_(problemId, config);
+    } catch (error) {
+      logEvent("DomJudge contest routing error while polling: " + error.message, getConfig().logLevelError);
+      return null;
+    }
   }
   const domjudgeUrl = config.domjudgeApiUrl;
   
   // Create the judgements URL using the utility function
-  const url = createDomjudgeJudgementsUrl(domjudgeUrl, contestId, submissionId);
+  const url = createDomjudgeJudgementsUrl(domjudgeUrl, encodeURIComponent(contestId), submissionId);
   
   console.log("Polling judgements for submission. URL: " + url);
   logEvent("Polling judgements for submission. URL: " + url, getConfig().logLevelDebug);
@@ -36,12 +47,23 @@ function pollJudgement(submissionId, problemId) {
   
   // Create request options using utility
   const options = createGetRequestOptions(headers);
+  if (saved) options.followRedirects = false;
 
   // Make the API call using the centralized utility
   const response = makeDomjudgeRequest(url, options);
   
   if (response.success) {
-    const judgements = response.json; // array of judgements
+    const judgements = response.json;
+    if (saved) {
+      if (!Array.isArray(judgements)) throw new Error('Unverified DOMjudge verdict response.');
+      if (!judgements.length) return null;
+      const matches = judgements.filter(j => j && String(j.submission_id) === saved.submission);
+      if (matches.length !== 1 || (matches[0].problem_id != null && String(matches[0].problem_id) !== saved.problem)
+          || (matches[0].contest_id != null && String(matches[0].contest_id) !== saved.contest)) {
+        throw new Error('DOMjudge verdict does not uniquely match the original submission.');
+      }
+      return matches[0].judgement_type_id || null;
+    }
     logEvent("Got " + judgements.length + " judgements for submission " + submissionId, getConfig().logLevelDebug);
     
     if (judgements.length > 0) {
@@ -51,6 +73,9 @@ function pollJudgement(submissionId, problemId) {
     }
     return null;
   } else {
+    if (saved && [401,403,404].includes(response.code)) {
+      throw new Error('Cannot verify original DOMjudge submission (HTTP ' + response.code + ').');
+    }
     logEvent("Error polling judgements: " + response.code + " - " + response.body, getConfig().logLevelError);
     return null;
   }

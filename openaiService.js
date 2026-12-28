@@ -54,7 +54,7 @@ function processOpenAIImageRequest(fileId, promptText, temperature, modelOverrid
       headers: {Authorization: 'Bearer ' + apiKey}, payload: JSON.stringify(request), muteHttpExceptions: true});
   } catch (_) { throw new Error('OpenAI network request failed. Review the result before retrying.'); }
   const status = response.getResponseCode();
-  if (status < 200 || status >= 300) throw new Error('OpenAI HTTP ' + status + '. Check account access, credit and selected model parameters.');
+  if (status < 200 || status >= 300) throw new Error(typeof evaluationProviderHttpError_==='function'?evaluationProviderHttpError_('openai',status,response.getContentText()):'OpenAI HTTP ' + status + '. Check account access, credit and selected model parameters.');
   let payload;
   try { payload = JSON.parse(response.getContentText()); } catch (_) { throw new Error('OpenAI returned invalid JSON.'); }
   const output = extractOpenAIOutputText_(payload);

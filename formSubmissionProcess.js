@@ -35,13 +35,15 @@ function processFormSubmission(e) {
     });
     if (duplicate) return "This form response is already recorded.";
 
-    var newRow = createMasterSheetRow(submissionData);
-    while (newRow.length < masterSheet.getLastColumn()) {
-      newRow.push("");
+    if(typeof appendEvaluationFormRow_==='function')appendEvaluationFormRow_(spreadsheet,masterSheet,submissionData);
+    else{
+      var newRow = createMasterSheetRow(submissionData);
+      while (newRow.length < masterSheet.getLastColumn())newRow.push("");
+      masterSheet.appendRow(newRow);
     }
-    masterSheet.appendRow(newRow);
     SpreadsheetApp.flush();
     ensureEvaluationPipelineTrigger_();
+    if(typeof ensureEvaluationModelSelectionTrigger_==='function')ensureEvaluationModelSelectionTrigger_(spreadsheet);
     console.log("New form submission added to " + destinationName + ".");
   } catch (err) {
     if (e && e.range) recordEvaluationRoutingError_(e.range, err);
