@@ -45,6 +45,12 @@ var CONFIG = {
   logEventSheet: "event-log",
   metaSheet: "Meta",
   geminiApiKeyProperty: "GEMINI_API_KEY", // Fixed to match your script property name
+  // Select with Script Property EVALUATION_PROVIDER: "gemini" (default) or
+  // "openai". Provider secrets must remain in Script Properties, never source.
+  evaluationProvider: "gemini",
+  openaiApiKeyProperty: "OPENAI_API_KEY",
+  openaiModel: "gpt-4.1",
+  openaiEndpoint: "https://api.openai.com/v1/responses",
   // DOMjudge connection details are deliberately read from Script Properties.
   // Never put test or production credentials in this repository.
   domjudgeApiUrl: "",
@@ -61,7 +67,7 @@ var CONFIG = {
   domjudgePass: "",
   // gemini-2.5-pro is retired for this project. Keep this default aligned
   // with the runtime configuration in geminiConfig.js.
-  geminiModel: "gemini-3.1-pro-preview",
+  geminiModel: "gemini-3.8-flash",
   geminiTemperature: 0,
   CannotProcessStatus: "CANNOT_PROCESS",
   // Use base endpoint for Gemini API with models path
@@ -120,6 +126,8 @@ function getConfig() {
   var config = Object.assign({}, CONFIG);
   var properties = PropertiesService.getScriptProperties().getProperties();
   var propertyMap = {
+    EVALUATION_PROVIDER: "evaluationProvider",
+    OPENAI_MODEL: "openaiModel",
     DOMJUDGE_BASE_URL: "domjudgeApiUrl",
     DOMJUDGE_CONTEST_ID: "domjudgeContestId",
     DOMJUDGE_CONTEST_IDS: "domjudgeContestIds",
@@ -144,6 +152,11 @@ function getConfig() {
     }
   });
 
+  config.evaluationProvider = String(config.evaluationProvider || "gemini").trim().toLowerCase();
+  if (["gemini", "openai"].indexOf(config.evaluationProvider) < 0) {
+    throw new Error("EVALUATION_PROVIDER must be either 'gemini' or 'openai'.");
+  }
+
   const evaluationModel = String(properties.FORM_EVALUATION_GEMINI_MODEL || "").trim();
   if (evaluationModel) {
     config.geminiModel = evaluationModel;
@@ -153,8 +166,14 @@ function getConfig() {
   }
 
   config.domjudgeApiUrl = String(config.domjudgeApiUrl || "").replace(/\/+$/, "");
+  // One shared model setting applies to common and registered result destinations.
+  if (properties.GEMINI_MODEL) config.geminiModel = properties.GEMINI_MODEL;
+  if (typeof EVALUATION_CONTEXT_ !== "undefined" && EVALUATION_CONTEXT_) {
+    config.masterSheet = EVALUATION_CONTEXT_.sheet.getName();
+  }
   // A separate admin account is optional for the copied test environment.
   config.domjudgeAdminUser = config.domjudgeAdminUser || config.domjudgeUser;
   config.domjudgeAdminPass = config.domjudgeAdminPass || config.domjudgePass;
+  if (config.evaluationProvider !== "gemini") config.IsBatchMode = false;
   return config;
 }

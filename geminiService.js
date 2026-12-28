@@ -29,7 +29,9 @@ function processGemini() {
   }
   
   // Decide whether to use batch mode
-  if (cfg.IsBatchMode && eligibleRows.length >= cfg.geminiBatchThreshold) {
+  // The existing batch pipeline is Gemini-specific. OpenAI processing remains
+  // individual so that every row is evaluated and recorded in the same pass.
+  if (cfg.evaluationProvider === "gemini" && cfg.IsBatchMode && eligibleRows.length >= cfg.geminiBatchThreshold) {
     // Use batch processing
     logEvent(`Using batch mode for ${eligibleRows.length} rows`, cfg.logLevelDebug);
     return enqueueBatch(cfg.maxRowCount); 
@@ -66,6 +68,7 @@ function processGeminiIndividually() {
  */
 function enqueueBatch(maxRows) {
   const cfg = getConfig();
+  if (cfg.evaluationProvider !== "gemini") throw new Error("Gemini batch mode is not enabled for the selected provider. Use the individual evaluation pipeline.");
   const apiKey = getGeminiApiKey();
   
   if (!apiKey) throw new Error("Missing GEMINI_API_KEY in Script Properties.");
@@ -143,9 +146,11 @@ function processItemsIndividually(sheet, data, rowIndices) {
       if (success) {
         successCount++;
       } else {
+        recordEvaluationItemError_(sheet, rowIndex + 1, 'Code generation or Drive save failed. See event-log for details.');
         failureCount++;
       }
     } catch (error) {
+      recordEvaluationItemError_(sheet, rowIndex + 1, error.message);
       logEvent(`Error processing row ${rowIndex + 1}: ${error.message}`, getConfig().logLevelError);
       failureCount++;
     }
@@ -175,10 +180,9 @@ function processFlowchartWithGemini(sheet, data, rowIndex) {
   setCellValueByColumnName(sheet, realRow, getConfig().ImageMimeTypeColumnName, mimeType);
   
   // Process with Gemini using our centralized image processing function
-  const gemResult = processGeminiImageRequest(
+  const gemResult = processEvaluationRow_(sheet, data, rowIndex,
     submissionData.fileId, 
-    getPrompt(), 
-    getConfig().geminiTemperature
+    getPrompt()
   );
   
   if (!gemResult) {
@@ -219,90 +223,8 @@ function processFlowchartWithGemini(sheet, data, rowIndex) {
  * @param {number} temperature - Temperature for generation (0-1)
  * @return {Object|null} - Response object with content and metadata or null on error
  */
-function processGeminiImageRequest(fileId, promptText, temperature = 0) {
-  try {
-    const apiKey = getGeminiApiKey();
-    if (!apiKey) {
-      throw new Error("Missing GEMINI_API_KEY in Script Properties.");
-    }
-    
-    // Get the image as base64
-    const file = DriveApp.getFileById(fileId);
-    const blob = file.getBlob();
-    const mimeType = blob.getContentType();
-    const base64Data = Utilities.base64Encode(blob.getBytes());
-    
-    // Prepare request to Gemini API
-    const endpoint = `${getConfig().geminiEndpoint}${getConfig().geminiModel}:generateContent?key=${apiKey}`;
-    
-    const requestBody = {
-      contents: [
-        {
-          parts: [
-            { 
-              inline_data: {
-                mime_type: mimeType,
-                data: base64Data
-              }
-            },
-            { text: promptText }
-          ]
-        }
-      ],
-      generationConfig: {
-        temperature: temperature
-      }
-    };
-    
-    // Make the API call
-    const response = UrlFetchApp.fetch(endpoint, {
-      method: 'post',
-      contentType: 'application/json',
-      payload: JSON.stringify(requestBody),
-      muteHttpExceptions: true
-    });
-    
-    // Handle response
-    const responseCode = response.getResponseCode();
-    const responseText = response.getContentText();
-    
-    if (responseCode !== 200) {
-      logEvent(`Gemini API error: ${responseCode} - ${responseText}`, getConfig().logLevelError);
-      return null;
-    }
-    
-    // Parse response and extract code
-    const jsonResponse = JSON.parse(responseText);
-    const candidates = jsonResponse.candidates || [];
-    
-    if (candidates.length === 0 || !candidates[0].content) {
-      logEvent("No valid response from Gemini API", getConfig().logLevelError);
-      return null;
-    }
-    
-    const parts = candidates[0].content.parts || [];
-    const textPart = parts.find(part => !part.thought && typeof part.text === "string");
-    
-    if (!textPart) {
-      logEvent("No text content in Gemini response", getConfig().logLevelError);
-      return null;
-    }
-    
-    // Extract code and clean it
-    const code = cleanCodeBlock(textPart.text);
-    
-    // Extract metadata for tracking
-    const metadata = extractGeminiMetadata(jsonResponse);
-    
-    return {
-      content: code,
-      metadata: metadata
-    };
-    
-  } catch (error) {
-    logEvent(`Error in processGeminiImageRequest: ${error.toString()}`, getConfig().logLevelError);
-    return null;
-  }
+function processGeminiImageRequest(fileId, promptText, temperature) {
+  return processEvaluationRequest_(fileId, promptText, getEvaluationSettings_());
 }
 
 /**
@@ -410,6 +332,31 @@ function extractGeminiMetadata(response) {
   }
   
   return metadata;
+}
+
+/** Write provider-neutral generation metadata into the evaluation row. */
+function saveGeminiMetadata(sheet, row, codeFileUrl, timestamp, metadata) {
+  const cfg = getConfig();
+  const model = metadata.requestedModel || (cfg.evaluationProvider === "openai" ? cfg.openaiModel : cfg.geminiModel);
+  if (metadata.provider) sheet.getRange(row, ensureEvaluationMetadataColumn_(sheet, "Provider")).setValue(metadata.provider);
+  updateSheetMetadata(sheet, row, {
+    [cfg.CodeFileUrlColumnName]: codeFileUrl,
+    [cfg.ModelUsedColumnName]: model,
+    [cfg.PromptVersionColumnName]: cfg.promptVersion,
+    [cfg.GenerationTimestampColumnName]: timestamp,
+    [cfg.InputTokensColumnName]: metadata.inputTokens || 0,
+    [cfg.OutputTokensColumnName]: metadata.outputTokens || 0,
+    [cfg.TotalTokensColumnName]: metadata.totalTokens || 0,
+    [cfg.ResponseTimeColumnName]: metadata.responseTime || "",
+    [cfg.SafetyRatingsColumnName]: metadata.safetyRatings || "[]",
+    [cfg.FinishReasonColumnName]: metadata.finishReason || cfg.defaultFinishReason,
+    [cfg.CitationMetadataColumnName]: metadata.citationMetadata || "{}",
+    [cfg.ModelVersionColumnName]: metadata.modelVersion || model,
+    [cfg.ResponseIdColumnName]: metadata.responseId || "",
+    [cfg.ThoughtsTokenCountColumnName]: metadata.thoughtsTokenCount || 0,
+    [cfg.TextTokenCountColumnName]: metadata.textTokenCount || 0,
+    [cfg.ImageTokenCountColumnName]: metadata.imageTokenCount || 0
+  });
 }
 
 /**

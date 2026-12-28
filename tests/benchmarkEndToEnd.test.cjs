@@ -1,0 +1,20 @@
+const test=require('node:test'),assert=require('node:assert/strict');const {benchmarkEnvironment}=require('./fixtures/benchmark.cjs');
+for(const provider of ['openai','gemini'])test('fixed '+provider+' pilot completes generate/submit/poll with receipts, correct cost, parent status, notification and dashboard',()=>{
+ const model=provider==='openai'?'gpt-4.1':'gemini-test';
+ const reasoning=provider==='openai'?'default':'medium';
+ const {ctx,tabs,sheet}=benchmarkEnvironment();ctx.createFixedBenchmarkPilot();
+ sheet('ModelPricing',[['Model','Input USD per 1M','Output USD per 1M','Price verified date','Source URL'],[model,1,1,'2026-01-01','https://example.org/fixture-price']]);
+ const codeFiles=new Map(),triggers=[];let generations=0,submissions=0,polls=0;
+ ctx.DriveApp={getFileById:id=>codeFiles.has(id)?{getBlob:()=>({getDataAsString:()=>codeFiles.get(id)})}:{getMimeType:()=> 'application/pdf',getSize:()=>200,getBlob:()=>({getContentType:()=> 'application/pdf',getBytes:()=>[1,2]})}};
+ ctx.getFileIdFromUrl=ctx.benchmarkFileId_;ctx.cleanCodeBlock=s=>s;ctx.getGeminiApiKey=()=> 'fixture-key';
+ ctx.UrlFetchApp={fetch:(url,options)=>{const request=JSON.parse(options.payload);if(provider==='openai'){assert.match(url,/api.openai.com/);assert.equal(request.model,model);assert.equal(request.input[0].content[1].type,'input_file');}else{assert.match(url,/generativelanguage.googleapis.com/);assert.equal(request.generationConfig.thinkingConfig.thinkingLevel,'medium');}generations++;return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(provider==='gemini'?{candidates:[{finishReason:'STOP',content:{parts:[{text:'print(1)'}]}}],usageMetadata:{promptTokenCount:100,candidatesTokenCount:20,thoughtsTokenCount:10,totalTokenCount:130}}:{status:'completed',id:'response-'+generations,model:'gpt-4.1',output:[{type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:'print(1)'}]}],usage:{input_tokens:100,output_tokens:30,total_tokens:130,output_tokens_details:{reasoning_tokens:10}}})};}};
+ ctx.saveCodeToDrive=(_,__,___,code)=>{const id=('code'+generations).padEnd(25,'x');codeFiles.set(id,code);return 'https://drive.google.com/open?id='+id;};
+ ctx.submitToDomjudge=(code,problem)=>{assert.equal(code,'print(1)');assert.match(problem,/^FCP/);return 'judge-'+(++submissions);};ctx.pollJudgement=()=>{polls++;return 'AC';};
+ ctx.ScriptApp={newTrigger:name=>({timeBased:()=>({everyMinutes:()=>({create:()=>{const t={getUniqueId:()=> 'trigger-test',getHandlerFunction:()=>name};triggers.push(t);return t;}})})}),getProjectTriggers:()=>triggers,deleteTrigger:t=>triggers.splice(triggers.indexOf(t),1)};
+ ctx.createConfiguredBenchmarkRun('BenchmarkPilotV1',model,reasoning,'all',provider);ctx.queueBenchmarkRun();ctx.startBenchmarkAutomation_('RUN-001');
+ for(let i=0;i<17;i++)ctx.benchmarkAutomationTick({triggerUid:'trigger-test'});
+ assert.equal(generations,5);assert.equal(submissions,5);assert.equal(polls,5);assert.equal(triggers.length,0);
+ assert.equal(tabs.BenchmarkRuns.rows[1][4],'COMPLETED');assert.equal(tabs.BenchmarkResults.rows.slice(1).every(r=>r[9]==='VERDICT_READY'),true);
+ assert.equal(tabs.BenchmarkResults.rows[1][18],0.00013);assert.equal(tabs.BenchmarkResults.rows[1][14],provider==='openai'?30:20);
+ assert.equal(tabs.BenchmarkNotifications.rows.length,2);const note=tabs.BenchmarkNotifications.rows[1],headers=tabs.BenchmarkNotifications.rows[0];assert.equal(note[headers.indexOf('Completed Items')],5);assert.match(note[headers.indexOf('Dashboard URL')],/#gid=/);assert.ok(tabs.BenchmarkDashboard);
+});

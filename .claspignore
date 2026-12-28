@@ -1,0 +1,10 @@
+.git/**
+.work/**
+tests/**
+docs/**
+manual/**
+tools/**
+node_modules/**
+*.md
+*.log
+*.py
