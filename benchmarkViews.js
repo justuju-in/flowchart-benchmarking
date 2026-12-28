@@ -29,7 +29,7 @@ function writeBenchmarkDashboard_(ss, rows) {
   if (sheet.getMaxColumns() < width) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
   sheet.getDataRange().clearContent();
   sheet.getRange(1, 1, padded.length, width).setValues(padded);
-  sheet.setFrozenRows(4);
+  sheet.setFrozenRows(3);
   return sheet;
 }
 
@@ -60,23 +60,25 @@ function refreshBenchmarkDashboardSnapshot_() {
   if(!runs||!results)throw new Error('Benchmark run/result tabs are missing.');
   const now=new Date();
   const resultValues=results.getDataRange().getValues();
-  const summary=buildBenchmarkRunSummaryRows_(runs.getDataRange().getValues().slice(1),resultValues.slice(1),now);
+  const runValues=runs.getDataRange().getValues().slice(1);
+  const summary=buildBenchmarkRunSummaryRows_(runValues,resultValues.slice(1),now);
   // This is the presentation dashboard, not an operational queue. Keep only
   // finished runs so incomplete, old or empty records cannot bury real results.
   const finished=summary.filter(row=>/^(COMPLETED|COMPLETED_WITH_ERRORS)$/.test(String(row[4]||'')));
-  const finishedIds=new Set(finished.map(row=>String(row[0])));
-  const finishedResults=[resultValues[0],...resultValues.slice(1).filter(row=>finishedIds.has(String(row[0]||'')))];
-  const dashboard=buildBenchmarkDashboardData_(finished);
-  const metrics=dashboard.metrics;
-  const grouped=buildBenchmarkGroupedRows_(finishedResults);
+  const providerByRun=new Map(runValues.filter(row=>row[0]).map(row=>[
+    String(row[0]), row[8] || (/^(gpt-|o\\d)/i.test(String(row[2]||'')) ? 'openai' : 'gemini')
+  ]));
   const rows=[
-    ['Benchmark Dashboard — Finished Runs'],[],
-    ['Completed Runs',metrics.completed,'Completed With Errors',metrics.completedWithErrors,'Total Items',finished.reduce((sum,row)=>sum+(Number(row[5])||0),0),'Total AC',metrics.ac,'Total WA',metrics.wa,'Total Cost (USD)',metrics.cost],
-    [],['Run summaries'],BENCHMARK_DASHBOARD_HEADERS.slice(),...dashboard.rows,
-    [],['Grouped results'],...grouped
+    ['Benchmark Dashboard'],[],
+    ['Run ID','Set Name','Provider','Model','Reasoning Level','Run Status','Total Items','Queued','Generated','Judge Submitted','Verdict Ready','AC','WA','Other Verdicts','Errors','Input Tokens','Output Tokens','Total Tokens','Total Time (ms)','Cost (USD)'],
+    ...finished.map(row=>[
+      row[0],row[1],providerByRun.get(String(row[0]))||'',row[2],row[3],row[4],
+      row[5],row[6],row[7],row[8],row[9],row[10],row[11],row[12],row[13],
+      row[14],row[15],row[16],row[17],row[18]
+    ])
   ];
   const view=writeBenchmarkDashboard_(ss,rows);
-  return view.getName()+' refreshed with finished run summaries and grouped results.';
+  return view.getName()+' refreshed with completed runs.';
 }
 
 function sanitizeBenchmarkError_(value) {

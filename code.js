@@ -25,7 +25,6 @@ function onOpen() {
     .addItem('Poll next verdict for Run ID…', 'pollNextBenchmarkVerdictForRun')
     .addSeparator()
     .addItem('Add manual review fields', 'addBenchmarkReviewFields')
-    .addItem('Create benchmark dashboard snapshot', 'createBenchmarkDashboardSnapshot')
     .addItem('Download active benchmark report as CSV', 'downloadBenchmarkReportCsv')
     .addItem('Validate a run…', 'promptBenchmarkRunValidation')
     .addItem('Refresh run summary', 'refreshBenchmarkRunSummary')

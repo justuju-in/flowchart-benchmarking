@@ -885,7 +885,19 @@ function refreshBenchmarkRunStatus_(ss, runId, options) {
   runsSheet.getRange(index + 1, missingColumn).setValue(summary.missingCost);
   if (/^COMPLETED|^FAILED/.test(status)) {
     if (!runs[index][6] && !(options && options.historical)) runsSheet.getRange(index + 1, 7).setValue(new Date());
-    recordBenchmarkCompletionNotification_(ss, summary, status);
+    // Closing the parent and updating the operational dashboard are one
+    // automatic finalisation step.  A notification problem must never leave a
+    // finished run absent from the dashboard or force the user to reconcile it.
+    try {
+      recordBenchmarkCompletionNotification_(ss, summary, status);
+    } catch (error) {
+      console.warn('Completion notification failed for ' + runId + ': ' + String(error.message || error));
+    }
+    try {
+      refreshBenchmarkDashboardSnapshot_();
+    } catch (error) {
+      console.warn('Dashboard refresh failed for ' + runId + ': ' + String(error.message || error));
+    }
   }
 }
 
