@@ -26,6 +26,30 @@ test('dropdown lists only configured-key providers and never returns secret valu
  options=ctx.getAvailableEvaluationModels_();assert.equal(options.length,3);assert.deepEqual(Array.from(options,o=>o.label),['Gemini | gemini-test','OpenAI | gpt-4.1','OpenAI | gpt-other']);
  delete props.GEMINI_API_KEY;delete props.OPENAI_API_KEY;assert.equal(ctx.getAvailableEvaluationModels_().length,0);
 });
+for(const [provider,model,status] of [['openai','gpt-4.1','ERROR'],['gemini','gemini-test','VERDICT_READY']]){
+ test('worker records one explicit same-model rerun for '+provider,()=>{
+   const {ctx,book,sheet,read,write,rows}=env();
+   ctx.ensureEvaluationModelSelectionColumns_(sheet);
+   const label=(provider==='openai'?'OpenAI':'Gemini')+' | '+model;
+   const command='Run again — '+label;
+   write(2,'Status',status);
+   write(2,'Model Used',status==='ERROR'?'':model);
+   write(2,'Requested Provider',provider);
+   write(2,'Requested Model',model);
+   write(2,'Last Model Choice',label);
+   write(2,'Choose Model',command);
+   ctx.collectEvaluationModelChoices_(book,sheet);
+   assert.ok(sheet.lastRule.values.includes(command));
+   assert.equal(read(2,'Choose Model'),label);
+   assert.equal(read(2,'Status'),status);
+   assert.equal(read(3,'Requested Provider'),provider);
+   assert.equal(read(3,'Requested Model'),model);
+   assert.equal(read(3,'Status'),'NEW');
+   assert.equal(ctx.queueEvaluationModelChoice_(book,sheet,2,command),null);
+   ctx.collectEvaluationModelChoices_(book,sheet);
+   assert.equal(rows.length,3);
+ });
+}
 test('invalid model configuration cannot expose a key as a choice',()=>{
  const {ctx,props}=env();props.BENCHMARK_MODEL_OPTIONS=JSON.stringify({openai:['sk-project-secret-shaped-value']});assert.throws(()=>ctx.getAvailableEvaluationModels_(),/invalid/);
  props.BENCHMARK_MODEL_OPTIONS='{';assert.throws(()=>ctx.getAvailableEvaluationModels_(),/valid JSON/);
@@ -48,7 +72,9 @@ test('selecting a model fills the pending row automatically and pins the exact p
 test('another model on a finished row creates a separate result and preserves every old result value',()=>{
  const {ctx,book,sheet,rows,read,original}=env();const job=ctx.queueEvaluationModelChoice_(book,sheet,2,'OpenAI | gpt-4.1');
  assert.equal(job.row,3);assert.deepEqual(rows[1].filter((_,i)=>i!==4).slice(0,10),original);assert.equal(read(3,'Code File URL'),'');assert.equal(read(3,'Submission ID'),'');assert.equal(read(3,'Verdict'),'');assert.equal(read(3,'Baseline Submission ID'),'old-sub');assert.equal(read(3,'Baseline Code URL'),'old-code');assert.equal(rows[2][3],original[3]);
- assert.equal(ctx.queueEvaluationModelChoice_(book,sheet,2,'OpenAI | gpt-4.1'),null);assert.equal(rows.length,3);
+ assert.equal(read(2,'Choose Model'),'Gemini | gemini-test');assert.equal(read(2,'Last Model Choice'),'Gemini | gemini-test');assert.equal(read(3,'Choose Model'),'OpenAI | gpt-4.1');
+ // Delayed delivery, with no new edit to the restored dropdown.
+ assert.equal(ctx.queueEvaluationModelChoice_(book,sheet,2,'OpenAI | gpt-4.1'),null);assert.equal(rows.length,3);assert.equal(read(2,'Choose Model'),'Gemini | gemini-test');assert.equal(read(2,'Code File URL'),'old-code');assert.equal(read(2,'Verdict'),'AC');
 });
 test('unavailable selections and unrelated Form inputs are rejected before any generation',()=>{
  const {ctx,props,book,sheet}=env();delete props.OPENAI_API_KEY;assert.throws(()=>ctx.queueEvaluationModelChoice_(book,sheet,2,'OpenAI | gpt-4.1'),/unavailable/);
@@ -102,4 +128,39 @@ test('selected request with a saved judge ID never posts another submission',()=
 test('Choose Model is column E and shifting preserves historical fields and new row status',()=>{
  const {ctx,book,sheet,read,col,rows}=env();ctx.ensureEvaluationModelSelectionColumns_(sheet);assert.equal(col('Choose Model'),4);assert.equal(col('Status'),5);assert.equal(read(2,'Code File URL'),'old-code');assert.equal(read(2,'Submission ID'),'old-sub');assert.equal(read(2,'Verdict'),'AC');
  ctx.ensureEvaluationModelSelectionColumns_(sheet);assert.equal(col('Choose Model'),4);ctx.appendEvaluationFormRow_(book,sheet,{timestamp:'next',email:'member@example.org',problemCode:'FCP002',flowchartUrl:'photo'});assert.equal(read(3,'Choose Model'),'');assert.equal(read(3,'Status'),'AWAITING_MODEL');assert.equal(rows[2][3],'photo');
+});
+test('actual dropdown edits preserve the original model even with a stale label or failed comparison',()=>{
+ const {ctx,book,sheet,props,write,read,col,rows}=env();
+ ctx.ensureEvaluationModelSelectionColumns_(sheet);
+ props.EVALUATION_MODEL_SOURCE_SPREADSHEET_ID='source';
+ const gemini='Gemini | gemini-test',openai='OpenAI | gpt-4.1';
+ write(2,'Requested Provider','gemini');
+ write(2,'Requested Model','gemini-test');
+ write(2,'Last Model Choice',openai);
+ let attempts=0;
+ ctx.processFlowchartWithGemini=()=>{attempts++;throw new Error('provider unavailable');};
+ function select(row,value){
+   const range=sheet.getRange(row,col('Choose Model')+1);
+   range.setValue(value);
+   ctx.onEvaluationModelSelected({range,value});
+ }
+ select(2,openai);
+ assert.equal(read(3,'Status'),'ERROR');
+ assert.equal(read(3,'Choose Model'),openai);
+ assert.equal(read(2,'Choose Model'),gemini);
+ assert.equal(read(2,'Last Model Choice'),gemini);
+ select(2,openai);
+ assert.equal(attempts,2);
+ assert.equal(rows.length,4);
+ // A fresh selection on the failed OpenAI row starts another Gemini attempt.
+ select(3,gemini);
+ assert.equal(read(3,'Choose Model'),openai);
+ assert.equal(read(2,'Choose Model'),gemini);
+ assert.equal(read(2,'Verdict'),'AC');
+ assert.equal(read(2,'Submission ID'),'old-sub');
+ assert.equal(read(2,'Code File URL'),'old-code');
+ assert.equal(read(2,'Status'),'VERDICT_READY');
+ assert.equal(attempts,3);
+ assert.equal(rows.length,5);
+ assert.equal(read(5,'Requested Provider'),'gemini');
 });

@@ -1,6 +1,7 @@
 /** Per-entry model choice. Form questions and shared provider defaults stay unchanged. */
 var EVALUATION_MODEL_CHOICE_COLUMN_ = 'Choose Model';
 var EVALUATION_MODEL_WAITING_ = 'AWAITING_MODEL';
+var EVALUATION_RERUN_PREFIX_ = 'Run again — ';
 var EVALUATION_MODEL_SOURCE_PROPERTY_ = 'EVALUATION_MODEL_SOURCE_SPREADSHEET_ID';
 
 function getAvailableEvaluationModels_() {
@@ -35,6 +36,20 @@ function resolveEvaluationModelChoice_(choice) {
   return option;
 }
 
+/** Return the label that belongs to an already-completed result row.
+ * Older rows may not have the newer request fields, so fall back to the
+ * saved model name when it matches one current dropdown option. */
+function recordedEvaluationModelChoice_(read) {
+  var saved=String(read('Last Model Choice')||'').trim();
+  var provider=String(read('Requested Provider')||'').trim().toLowerCase();
+  var model=String(read('Model Used')||read('Requested Model')||'').trim();
+  if(!model)return saved;
+  var options=getAvailableEvaluationModels_();
+  var match=options.filter(function(item){return item.provider===provider&&item.model===model;})[0];
+  if(!match&&!provider)match=options.filter(function(item){return item.model===model;})[0];
+  return match?match.label:saved;
+}
+
 function ensureEvaluationModelSelectionColumns_(sheet) {
   var columns={};
   ['Choose Model','Error Message','Evaluation Request ID','Evaluation Started At','Evaluation Finished At','Last Model Choice','Requested Provider','Requested Model','Requested Reasoning','Baseline Model','Baseline Submission ID','Baseline Verdict','Baseline Code URL'].forEach(function(name){columns[name]=ensureEvaluationMetadataColumn_(sheet,name);});
@@ -52,7 +67,9 @@ function setEvaluationModelDropdown_(sheet,firstRow,rowCount) {
   var columns=ensureEvaluationModelSelectionColumns_(sheet),options=getAvailableEvaluationModels_();
   var range=sheet.getRange(firstRow,columns[EVALUATION_MODEL_CHOICE_COLUMN_],Math.max(1,rowCount),1);
   if(options.length){
-    var rule=SpreadsheetApp.newDataValidation().requireValueInList(options.map(function(item){return item.label;}),true).setAllowInvalid(false).build();
+    var labels=options.map(function(item){return item.label;});
+    var commands=labels.map(function(label){return EVALUATION_RERUN_PREFIX_+label;});
+    var rule=SpreadsheetApp.newDataValidation().requireValueInList(labels.concat(commands),true).setAllowInvalid(false).build();
     range.setDataValidation(rule);
   }else if(range.clearDataValidations)range.clearDataValidations();
   sheet.getRange(1,columns[EVALUATION_MODEL_CHOICE_COLUMN_]).setNote('Select one model. Only providers with a saved API key are listed. Selection automatically generates code and submits it for judging. Choosing another model on a finished row creates a separate result; old results stay unchanged.');
@@ -96,8 +113,22 @@ function queueEvaluationModelChoice_(source,sheet,rowNumber,choice) {
   var previous=EVALUATION_CONTEXT_;EVALUATION_CONTEXT_={source:source,sheet:sheet};
   try{if(!isCopiedFormSubmission_(sheet,data,rowNumber-1,getCopiedFormSubmissionKeys_(source)))throw new Error('This input does not belong to a registered Form response/destination.');}
   finally{EVALUATION_CONTEXT_=previous;}
-  var option=resolveEvaluationModelChoice_(choice),last=String(read('Last Model Choice')||''),state=String(read('Status')||'');
-  if(last===option.label)return null; // Repeated edit delivery must not generate/submit twice.
+  var rerun=String(choice).indexOf(EVALUATION_RERUN_PREFIX_)===0;
+  if(rerun && read('Choose Model')!==choice)return null;
+  var option=resolveEvaluationModelChoice_(rerun?choice.slice(EVALUATION_RERUN_PREFIX_.length):choice),last=String(read('Last Model Choice')||''),state=String(read('Status')||'');
+  // A previous version stored the comparison choice on the original result.
+  // Restore the pinned model before any duplicate or busy-state return.
+  var recordedChoice=recordedEvaluationModelChoice_(read);
+  // Under the script lock, the edited cell distinguishes a fresh selection
+  // from a delayed delivery of an edit already handled and restored.
+  if(last && read('Choose Model') && read('Choose Model')!==choice)return null;
+  if(recordedChoice && read('Choose Model')!==recordedChoice){
+    sheet.getRange(rowNumber,columns['Choose Model']).setValue(recordedChoice);
+  }
+  if(last && last!==recordedChoice){
+    sheet.getRange(rowNumber,columns['Last Model Choice']).setValue(recordedChoice);
+  }
+  if(!rerun && last && recordedChoice===option.label)return null;
   if(/^(NEW|GENERATING|SUBMITTING|GEMINI_DONE|JUDGE_SUBMITTED)$/.test(state))throw new Error('This entry is already processing. Wait for its result before selecting another model.');
   var target=rowNumber,record;
   if(state===EVALUATION_MODEL_WAITING_||(!state&&!read('Code File URL')&&!read('Submission ID'))){record=row.slice();}
@@ -105,6 +136,8 @@ function queueEvaluationModelChoice_(source,sheet,rowNumber,choice) {
     record=Array(sheet.getLastColumn()).fill('');for(var i=0;i<4;i++)record[i]=row[i];
     [['Baseline Model',read('Model Used')],['Baseline Submission ID',read('Submission ID')],['Baseline Verdict',read('Verdict')],['Baseline Code URL',read('Code File URL')]].forEach(function(pair){record[columns[pair[0]]-1]=pair[1]||'';});
     target=sheet.getLastRow()+1;
+    if(rerun && !recordedChoice)sheet.getRange(rowNumber,columns['Choose Model']).setValue('');
+    if(!last)sheet.getRange(rowNumber,columns['Last Model Choice']).setValue(recordedChoice);
   }
   while(record.length<sheet.getLastColumn())record.push('');
   record[headers.indexOf('Status')]='NEW';
@@ -112,7 +145,7 @@ function queueEvaluationModelChoice_(source,sheet,rowNumber,choice) {
   record[columns['Requested Provider']-1]=option.provider;record[columns['Requested Model']-1]=option.model;record[columns['Requested Reasoning']-1]='default';
   record[columns['Evaluation Request ID']-1]=Utilities.getUuid();record[columns['Error Message']-1]='';record[columns['Evaluation Started At']-1]='';record[columns['Evaluation Finished At']-1]='';
   if(target===rowNumber)sheet.getRange(target,1,1,record.length).setValues([record]);else sheet.appendRow(record);
-  sheet.getRange(rowNumber,columns['Last Model Choice']).setValue(option.label);
+  if(target===rowNumber)sheet.getRange(rowNumber,columns['Last Model Choice']).setValue(option.label);
   sheet.getRange(rowNumber,columns['Choose Model']).setNote('Evaluation request is recorded in row '+target+'. Original saved code and verdict were retained.');
   setEvaluationModelDropdown_(sheet,target,1);SpreadsheetApp.flush();
   return {sheet:sheet,row:target,provider:option.provider,model:option.model};
